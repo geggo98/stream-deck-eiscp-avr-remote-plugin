@@ -29,9 +29,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { expectedFiles } from "../scripts/copy-koffi.ts";
 
 const PLUGIN_DIR = resolve(import.meta.dirname, "../de.schwetschke.sd.eiscp-avr-remote.sdPlugin");
 const BUNDLE = join(PLUGIN_DIR, "bin/plugin.js");
@@ -56,6 +57,36 @@ function runBundle(options: { withManifest: boolean }): { status: number | null;
 					.join("\n")
 			: "";
 		return { status: result.status, log };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/**
+ * Run a *copy* of the bundle that has no `native/koffi` next to it, the way a plugin
+ * installed without the native files (or on a platform that never needs them) runs.
+ * The koffi path is derived from the bundle's own location, so only a relocated copy
+ * can prove nothing depends on the directory being there.
+ */
+function runBundleWithoutNative(): { log: string; native: "present" | "absent" } {
+	const dir = mkdtempSync(join(tmpdir(), "eiscp-bundle-nonative-"));
+	try {
+		mkdirSync(join(dir, "plugin"), { recursive: true });
+		cpSync(join(PLUGIN_DIR, "bin"), join(dir, "plugin", "bin"), { recursive: true });
+		copyFileSync(MANIFEST, join(dir, "plugin", "manifest.json"));
+		const result = spawnSync(process.execPath, [join(dir, "plugin", "bin", "plugin.js")], {
+			cwd: join(dir, "plugin"),
+			encoding: "utf-8",
+			timeout: 30_000,
+		});
+		void result;
+		const logDir = join(dir, "plugin", "logs");
+		const log = existsSync(logDir)
+			? readdirSync(logDir)
+					.map((file) => readFileSync(join(logDir, file), "utf-8"))
+					.join("\n")
+			: "";
+		return { log, native: existsSync(join(dir, "plugin", "native")) ? "present" : "absent" };
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -101,6 +132,35 @@ describe("built bundle", { skip: built ? false : "run `npm run build` first" }, 
 		assert.doesNotMatch(log, /uncaught exception/i, `the bundle threw while loading:\n${log}`);
 		// Not connecting is expected: there is no Stream Deck to talk to here.
 		assert.match(log, /missing command line arguments/, "expected the connection to fail without Stream Deck");
+	});
+
+	it("does not contain koffi: it is external and loaded by path", () => {
+		// A static import would pull koffi's loader into the bundle, which then looks for
+		// a .node file next to bin/ that is not there, on every platform, at start-up.
+		const bundle = readFileSync(BUNDLE, "utf-8");
+		assert.doesNotMatch(bundle, /require\(\s*["']koffi["']\s*\)/, "static require of koffi");
+		assert.doesNotMatch(bundle, /from\s*["']koffi["']/, "static import of koffi");
+		assert.doesNotMatch(bundle, /import\s*["']koffi["']/, "side-effect import of koffi (terser drops unused bindings)");
+		assert.doesNotMatch(bundle, /import\(\s*["']koffi["']\s*\)/, "dynamic import of koffi by name");
+		// The way it is meant to be reached, so the check above cannot pass on a bundle
+		// that lost the feature altogether.
+		assert.ok(bundle.includes("native/koffi/index.cjs"), "the shipped koffi path is not in the bundle");
+	});
+
+	it("starts and registers every action in system mode without native/koffi", () => {
+		// Default settings are `system`, which must never touch the native files: this
+		// copy has none, and registration has to complete all the same.
+		const { log, native } = runBundleWithoutNative();
+		assert.equal(native, "absent", "the harness must not have a native directory");
+		assert.match(log, /passive name discovery registered/, `registration did not complete:\n${log}`);
+		assert.doesNotMatch(log, /uncaught exception/i, log);
+		assert.doesNotMatch(log, /koffi/i, `system mode must not mention koffi:\n${log}`);
+	});
+
+	it("ships the koffi files the Linux runtime needs", { skip: existsSync(join(PLUGIN_DIR, "native")) ? false : "native/koffi is written by `npm run build`" }, () => {
+		for (const rel of expectedFiles()) {
+			assert.ok(existsSync(join(PLUGIN_DIR, "native", "koffi", rel)), `native/koffi/${rel} is missing`);
+		}
 	});
 
 	it("would notice if registration broke", () => {

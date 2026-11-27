@@ -157,6 +157,8 @@ node_modules/
 
 # Stream Deck files
 *.sdPlugin/bin
+# Copied from koffi by `npm run build` (scripts/copy-koffi.ts); shipped by `npm run pack`.
+*.sdPlugin/native
 *.sdPlugin/logs
 *.streamDeckPlugin
 .claude/settings.local.json

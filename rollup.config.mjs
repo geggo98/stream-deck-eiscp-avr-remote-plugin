@@ -13,6 +13,11 @@ const sdPlugin = "de.schwetschke.sd.eiscp-avr-remote.sdPlugin";
  */
 const config = {
 	input: "src/plugin.ts",
+	// koffi loads a native module at run time, which a bundle cannot carry. It ships as
+	// files (scripts/copy-koffi.ts) and is loaded by path from src/adapter/net/native-linux.ts;
+	// listing it here means an accidental static import stays a bare import rather than
+	// dragging koffi's loader into the bundle, where tests/bundle-artifact.test.ts sees it.
+	external: ["koffi"],
 	output: {
 		file: `${sdPlugin}/bin/plugin.js`,
 		sourcemap: isWatching,
