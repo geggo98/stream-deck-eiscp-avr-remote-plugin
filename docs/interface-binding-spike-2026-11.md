@@ -1,11 +1,16 @@
 # Interface binding spike, November 2026: getting past a VPN route
 
-**TL;DR:** On macOS and Linux, only a native socket option set through koffi (Mechanism C)
-gets traffic to the receiver past a more specific VPN route. On Windows, plain Node
-`net.connect({ localAddress })` (Mechanism B) is enough. Choosing a source address alone
-does nothing on macOS and Linux.
+**TL;DR:** On macOS and Windows, plain Node `net.connect({ localAddress })` (Mechanism B)
+gets TCP and UDP traffic to the receiver past a more specific VPN route. On Linux only a
+native socket option set through koffi (Mechanism C1) does; choosing a source address does
+not bypass the VPN route there. On macOS, B fails only against an artificial blackhole route, which turned
+out not to represent a real VPN. The native macOS option `IP_BOUND_IF` (Mechanism C) worked
+in every macOS case and stays documented as an optional second step.
 
-All measurements were taken on 2026-11-27.
+All measurements were taken on 2026-11-27. A first macOS run used a blackhole route as the
+VPN stand-in and concluded that B fails on macOS. A second macOS run with a real OpenVPN
+client contradicted that conclusion; this document reflects the second run and keeps the
+first as a labelled, unrepresentative measurement (section 3).
 
 ---
 
@@ -32,7 +37,8 @@ address.
 
 The VPN is emulated by a **VPN stand-in route**: a host route (`/32`) to the target. It
 is more specific than the connected LAN subnet route, so the operating system prefers it,
-exactly as it prefers a real VPN's route.
+exactly as it prefers a real VPN's route. On macOS the second run did not emulate the route
+but let a real OpenVPN client install it (section 3).
 
 Three mechanisms were compared:
 
@@ -41,6 +47,10 @@ Three mechanisms were compared:
 | **A** | no binding | Baseline. The operating system picks the route. |
 | **B** | `net.connect({ localAddress })` | Pure Node. Sets the source address to the LAN interface's address. |
 | **C** | native socket option through koffi | Binds the socket to an interface by name or index. |
+
+On Linux, C was tried in two forms: **C1** sets the option and then hands the unconnected
+descriptor to Node, which connects; **C2** connects with a blocking libc `connect()` and
+hands Node the connected descriptor. On macOS only the C1 form was used, called C there.
 
 **koffi** is a foreign function interface library that lets Node call C functions such as
 libc `setsockopt`. Version 3.3.7 (published 2026-11-05) was used.
@@ -52,11 +62,42 @@ effect and the run proves nothing.
 
 ## 3. macOS
 
-Setup: macOS 26.6.2, Node 24.13.0, run as a normal user (uid 501). The sockets needed no
-root. Target: the real receiver at `10.2.0.32` in the LAN `10.2.0.0/24` on interface
-`en0` (host address `10.2.0.106`, interface index 14).
+Setup: macOS 26.6.2, Node 24.13.0, koffi 3.3.7. The socket calls ran as a normal user
+(uid 501) and needed no root; only adding routes and starting OpenVPN did. Target: the
+real receiver at `10.2.0.32` in the LAN `10.2.0.0/24` on interface `en0` (host address
+`10.2.0.106`, interface index 14).
 
-VPN stand-in route: a blackhole route, which discards every packet sent along it.
+**Mechanism C on macOS** uses `IP_BOUND_IF`, a macOS socket option that pins a socket to
+one interface, identified by its index. koffi loads `/usr/lib/libSystem.B.dylib` and the
+test script calls `socket(AF_INET=2, SOCK_STREAM=1, 0)`, then
+`setsockopt(fd, IPPROTO_IP=0, IP_BOUND_IF=25, &index, 4)` with
+`index = if_nametoindex("en0") = 14`. Node then takes over the descriptor:
+`new net.Socket({ fd })` followed by `.connect({ host, port })`. For UDP, "bound" below
+means a `dgram` socket bound to `10.2.0.106`; "bound plus `IP_BOUND_IF`" means the same
+socket with the option set as well.
+
+A nonexistent interface name (`en9`) makes `if_nametoindex` return 0. That is reported as
+"no such interface" before any connect.
+
+### Baseline without an extra route
+
+| Variant | TCP | UDP unicast `10.2.0.32` | UDP subnet broadcast `10.2.0.255` |
+|---|---|---|---|
+| A | connected, 41 ms | reply, 15 ms | reply, 18 ms |
+| B (`localAddress` 10.2.0.106) | connected, 34 ms | reply, 22 ms | reply, 23 ms |
+| C (`IP_BOUND_IF`, en0) | connected, 77 ms | — | — |
+
+**ECN unit type.** The ECN discovery query has the form `!<unit type>ECNQSTN`, where the
+unit type is one character that names the kind of device addressed. This receiver, a
+Pioneer, answers only unit type `p` (`!pECNQSTN`). Unit type `1` (`!1ECNQSTN`, the Onkyo
+type) gets no reply, with or without an extra route. The first macOS run sent only `!1`,
+got no answer, and wrongly recorded UDP as unmeasured. The repository's discovery code
+(`discoverEiscpDevices` in `src/adapter/eiscp/discover.ts`) sends both types.
+
+### Stand-in 1: a blackhole route (not representative)
+
+A blackhole route discards every packet sent along it. This route points at the loopback
+interface `lo0`, which no VPN does.
 
 ```
 sudo route -n add -host 10.2.0.32 127.0.0.1 -blackhole
@@ -64,28 +105,76 @@ route -n get 10.2.0.32      # gateway 127.0.0.1, interface lo0, flags BLACKHOLE
 sudo route -n delete -host 10.2.0.32
 ```
 
-A first attempt routed the host into an existing `utun` interface (the interface type
-OpenVPN uses on macOS). `route -n add -host 10.2.0.32 -interface utun8` failed with
-"Network is unreachable", because that `utun` had no IPv4 address. **A real OpenVPN
-`utun` route was not tested.**
+| Variant | TCP with blackhole route |
+|---|---|
+| A | timeout after 4000 ms |
+| B (`localAddress` 10.2.0.106) | timeout after 4000 ms |
+| C (`IP_BOUND_IF`, en0) | connected; local address 10.2.0.106; 1026 ms first run, then 19, 20, 15 ms |
 
-| Variant | No extra route | With blackhole route |
+With this route, B fails like A. The result is kept because it shows where B stops working
+and that C does not depend on the route type. It is **not** evidence about VPN routes: the
+real OpenVPN route below gives the opposite answer for B.
+
+A first attempt to route the host into an existing `utun` interface (the interface type
+OpenVPN uses on macOS) failed: `route -n add -host 10.2.0.32 -interface utun8` reported
+"Network is unreachable", because that `utun` had no IPv4 address. Stand-in 2 solves this
+by letting OpenVPN create and configure its own `utun`.
+
+### Stand-in 2: a real OpenVPN route
+
+A real OpenVPN 2.6.23 client (from nixpkgs), run as root in **static-key point-to-point
+mode**: both ends share one pre-generated key file and there is no TLS handshake. Its peer
+is a closed UDP port on `127.0.0.1`, so OpenVPN creates a real `utun` device and installs a
+real route, while the encrypted packets go nowhere.
+
+```
+openvpn --dev utun --dev-type tun --ifconfig 10.8.0.2 10.8.0.1 \
+  --secret <keyfile> --cipher AES-256-CBC --auth SHA256 \
+  --local 127.0.0.1 --lport 11941 --remote 127.0.0.1 11942 --proto udp \
+  --route 10.2.0.32 255.255.255.255 vpn_gateway --route-nopull
+```
+
+Notes on the command:
+
+- `--dev-type tun` is required together with `--dev utun`.
+- `--secret` (static-key mode) is deprecated in 2.6 and prints warnings. The option
+  `--allow-deprecated-insecure-static-crypto` does not exist in 2.6.23.
+- `vpn_gateway` is OpenVPN's name for the remote tunnel address, here `10.8.0.1`.
+
+OpenVPN opened `utun9`. `route -n get 10.2.0.32` showed gateway `10.8.0.1`, interface
+`utun9`, flags `UP,GATEWAY,DONE,STATIC,PRCLONING`.
+
+The route was then changed to the interface form without a gateway:
+
+```
+sudo route change -host 10.2.0.32 -interface utun9
+route -n get 10.2.0.32      # gateway: index: 40 utun9, interface utun9
+```
+
+| Variant | Gateway route via `utun9` | Interface route to `utun9` |
 |---|---|---|
-| A | connected, 41 ms | timeout after 4000 ms |
-| B (`localAddress` 10.2.0.106) | connected, 34 ms | timeout after 4000 ms |
-| C (`IP_BOUND_IF`, en0) | connected, 77 ms | connected; local address 10.2.0.106; 1026 ms first run, then 19, 20, 15 ms |
+| A, TCP | timeout after 4003 ms | timeout after 4002 ms |
+| B, TCP (`localAddress` 10.2.0.106) | connected, 15 ms; five repeats 11–13 ms (5 of 5); left through `en0` | connected, 83, 26, 17 ms (3 of 3) |
+| C, TCP (`IP_BOUND_IF`, en0) | connected, 26, 34, 17 ms | connected, 35 ms |
+| UDP unicast, unbound | no reply after 2.5 s | no reply |
+| UDP unicast, bound to 10.2.0.106 only | reply, 21 and 20 ms (2 of 2) | reply, 22 ms |
+| UDP unicast, bound plus `IP_BOUND_IF` | reply, 26 ms | reply, 32 ms |
+| UDP subnet broadcast, unbound | reply, 15 ms | — |
 
-B fails like A: on macOS the source address does not influence the route choice.
+The subnet broadcast `10.2.0.255` is not covered by the host route, so it reaches the LAN
+even unbound.
 
-**Mechanism C on macOS** uses `IP_BOUND_IF`, a macOS socket option that pins a socket to
-one interface, identified by its index. koffi loads `/usr/lib/libSystem.B.dylib` and the
-plugin calls `socket(AF_INET=2, SOCK_STREAM=1, 0)`, then
-`setsockopt(fd, IPPROTO_IP=0, IP_BOUND_IF=25, &index, 4)` with
-`index = if_nametoindex("en0") = 14`. Node then takes over the descriptor:
-`new net.Socket({ fd })` followed by `.connect({ host, port })`.
+**Result:** with a real OpenVPN-style route, gateway or interface form, Mechanism B in plain
+Node is enough on macOS, for TCP and for UDP.
 
-A nonexistent interface name (`en9`) makes `if_nametoindex` return 0. That is reported as
-"no such interface" before any connect.
+**Why the blackhole route behaved differently: a hypothesis.** macOS probably honours a
+bound source address when it chooses among ordinary interface routes, but not for a route
+that points at the loopback interface. This was **not verified** in the kernel source or by
+a targeted test.
+
+**Test-design pitfall: a stand-in route must be the same kind of route the real VPN
+installs.** The blackhole route was more specific than the LAN route, which was the only
+property checked, and it still gave the opposite answer for B.
 
 **Precondition seen during the spike.** At first the receiver was unreachable even without
 any extra route: ping lost 100 % of packets, connect failed with `EHOSTDOWN`, and the
@@ -94,11 +183,15 @@ reachable; the unit was in network standby (powered down but still answering on 
 network; see "Live test receiver" in `CLAUDE.md`). **A spike or test must confirm that the
 baseline connects before it changes any route.**
 
-Not measured on macOS:
+### Limits of the macOS run
 
-- **UDP.** An ECN discovery query got no answer from the receiver even without any extra
-  route, so the run proved nothing.
-- **HTTP over a bound socket.**
+- Real OpenVPN process and real `utun` device, but static-key mode only: no TLS mode and no
+  routes pushed by a server.
+- Host routes (`/32`) only. Not tested: `redirect-gateway` (OpenVPN replacing the default
+  route) and a VPN route with the same prefix as the connected LAN subnet.
+- One macOS version (26.6.2).
+- HTTP over a bound socket was not measured. It uses the same TCP socket path, so B is
+  expected to work for HTTP as well; that is an expectation, not a measurement.
 
 ---
 
@@ -250,9 +343,13 @@ This recommendation follows from the measurements above.
 
 | System | Mechanism | Native code |
 |---|---|---|
-| macOS | C: `IP_BOUND_IF` through koffi (B fails) | yes |
+| macOS | B: `localAddress` (works with a real OpenVPN route, TCP and UDP) | no |
 | Linux | C1: `SO_BINDTODEVICE` through koffi (B fails) | yes |
 | Windows | B: `localAddress` | no |
+
+On macOS, Mechanism C (`IP_BOUND_IF` through koffi) stays documented as an optional second
+step, for the case that B fails on another macOS version or another route type. C worked in
+every macOS case measured here, including the blackhole route where B failed.
 
 Linux preconditions:
 
@@ -264,21 +361,49 @@ Linux preconditions:
 
 Consequences for the implementation:
 
-- **koffi is needed on macOS and Linux only.** It is a native module. Its prebuilt binary
-  probably cannot be inside the single-file Rollup bundle (`bin/plugin.js`; see "Build
-  System" in `CLAUDE.md`), so it would have to ship next to
+- **koffi is needed on Linux only**, and optionally on macOS for Mechanism C. It is a native
+  module. Its prebuilt binary probably cannot be inside the single-file Rollup bundle
+  (`bin/plugin.js`; see "Build System" in `CLAUDE.md`), so it would have to ship next to
   `plugin.js` and load lazily. This is not measured; the maintainer must check it.
-- **A named interface that does not exist must fail loudly**, with no silent fallback to
-  normal routing. Both systems report it before any connect: errno 19 on Linux, interface
-  index 0 on macOS.
+- **Detecting a missing interface before any connect** is possible with Mechanism C1 on
+  Linux (errno 19) and Mechanism C on macOS (interface index 0). How the plugin reacts depends on
+  the mode (see below).
+
+### Settings model
+
+These are design decisions by the maintainer, not measurements.
+
+The setting has three modes:
+
+| Mode | Behaviour |
+|---|---|
+| `system` (default) | Today's behaviour: the operating system chooses the route. Never loads native code. |
+| `priority` | The user orders a list of interfaces; the first one that is available is used. A per-setting choice `onNoneAvailable` decides whether the connection then falls back to system routing or fails. |
+| `pinned` | Exactly one interface. If it does not exist, the connection fails loudly, with no fallback to system routing. |
+
+Further rules:
+
+- The whole feature sits in a collapsed "Advanced" section of the settings panel.
+- `priority` and `pinned` load native code only where the mechanism needs it: on Linux
+  (C1), and on macOS only if Mechanism C is switched on as the second step. On Windows, and
+  on macOS with B, they stay plain Node. "Native mode" below means `priority` or `pinned`
+  while it uses koffi.
+- If koffi is missing, fails to load, or the native mode crashed, the plugin uses system
+  routing and says so in the panel.
+- A crash is detected with a marker file. The plugin writes it before native code runs and
+  deletes it afterwards. A marker left over at start means the native code crashed the
+  plugin; the native mode then stays disabled until the user re-enables it.
 
 ## 7. Limits and open items
 
 Not measured:
 
-- UDP on macOS
-- HTTP over a bound socket on macOS
-- a real OpenVPN with a real tun device, on all three systems
+- HTTP over a bound socket on macOS (expected to behave like TCP, see section 3)
+- real OpenVPN with TLS, pushed routes and `redirect-gateway`; a real VPN on Linux and
+  Windows
+- a VPN route with the same prefix as the connected LAN subnet
+- macOS versions other than 26.6.2
+- the kernel mechanism behind B's different results on macOS (section 3, hypothesis)
 - a firewall-based kill switch
 - Linux kernels older than 5.7
 - IPv6
@@ -287,16 +412,24 @@ Not measured:
 
 ## 8. Reproduction
 
-Two rules apply to every run: **confirm the baseline connects first**, and **check the
-source address on the server side**.
+Three rules apply to every run: **confirm the baseline connects first**, **check the
+source address on the server side**, and **use a stand-in route of the same kind as the
+real VPN's route**.
 
 Stand-in routes:
 
 | System | Add | Check | Remove |
 |---|---|---|---|
-| macOS | `sudo route -n add -host 10.2.0.32 127.0.0.1 -blackhole` | `route -n get 10.2.0.32` | `sudo route -n delete -host 10.2.0.32` |
+| macOS, blackhole (unrepresentative, section 3) | `sudo route -n add -host 10.2.0.32 127.0.0.1 -blackhole` | `route -n get 10.2.0.32` | `sudo route -n delete -host 10.2.0.32` |
+| macOS, real OpenVPN, gateway form | `sudo openvpn --dev utun --dev-type tun --ifconfig 10.8.0.2 10.8.0.1 --secret <keyfile> --cipher AES-256-CBC --auth SHA256 --local 127.0.0.1 --lport 11941 --remote 127.0.0.1 11942 --proto udp --route 10.2.0.32 255.255.255.255 vpn_gateway --route-nopull` | `route -n get 10.2.0.32` (gateway 10.8.0.1, interface `utunN`) | stop the OpenVPN process, then check with `route -n get 10.2.0.32` that the route is gone |
+| macOS, real OpenVPN, interface form | with OpenVPN running: `sudo route change -host 10.2.0.32 -interface utunN` | `route -n get 10.2.0.32` (gateway `index: … utunN`) | as above |
 | Linux | `ip route add 10.77.0.32/32 dev tun0` | `ip route get 10.77.0.32` | `ip route del 10.77.0.32/32` |
 | Windows | `route add 10.37.129.2 mask 255.255.255.255 10.211.55.1 metric 1 if 6` | `Find-NetRoute` | `route delete 10.37.129.2` |
+
+`utunN` is the device OpenVPN reports at start (`utun9` in the measured run). The key file
+is an OpenVPN static key; OpenVPN 2.6 creates one with `openvpn --genkey secret <keyfile>`.
+For ECN discovery, send both `!pECNQSTN` and `!1ECNQSTN`: the Pioneer receiver used here
+(see "Live test receiver" in `CLAUDE.md`) answers only the first.
 
 Mechanism C on macOS (error handling omitted):
 
