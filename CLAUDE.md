@@ -767,6 +767,15 @@ and `docs/security-review-2026-07.md` the full findings; the load-bearing rules:
   has to let the user type an address (`renderDeviceIp`'s watchdog and "Enter IP
   manually" button).
 - **New fuzz findings go into `tests/fixtures/fuzz-corpus.json`**, not just a fix.
+- **koffi is reached only through the crash marker and only lazily — never a static
+  import.** It is native code inside the plugin process, so a crash in it kills the
+  process with no log line. `native-linux.ts` requires it by absolute path inside
+  `guardedNative`, and only on Linux in a non-`system` mode; `system` mode must start
+  without the `native/` directory at all. A static `import`/`require` would load the
+  native module on every platform at start-up, outside the marker.
+  `tests/bundle-artifact.test.ts` fails on any static, side-effect or by-name dynamic
+  import of `koffi` in the bundle, and runs a copy of the bundle without `native/koffi`
+  to prove `system` mode never mentions it. See "Network interface binding" below.
 
 ## Testing without hardware
 
@@ -776,6 +785,25 @@ the real unit via `npm run capture:responses`; ignores SPA/SPB/DIR like the
 real device; echoes sets with UP/DOWN/TG semantics). Transport, client, and
 ConnectionManager behaviour tests run against it — prefer it over ad-hoc
 `net.createServer` mocks.
+
+- **The full `npm test` run fails intermittently, and the cause is known for one of
+  the two failures.** Since the interface-binding feature landed, the full suite
+  (about 1200 tests) failed in 4 of about 14 runs (about 29 %), always in a test file
+  that imports `src/actions/dedicated/name-store.ts` or `discovery.ts`
+  (`auto-return`, `name-store`, `name-store-capture`, `discovery-guards`), with
+  `ENOENT … rename logs/stream_deck_pioneer.0.log`. Both modules import
+  `@elgato/streamdeck`, which rotates its log files as an import side effect, and
+  parallel test processes race on the rename — the rule under "Adapter layer must not
+  import `@elgato/streamdeck`" above, broken before this feature. The commit before the
+  feature (`0908fb8`) passed 4 of 4 full runs; the larger suite changed the timing, not
+  the bug. The fix is
+  to make both modules SDK-free (inject the logger and the PI sender). The second
+  failure happened once in about 14 runs: `ensureConnected reconnects a disconnected
+  client` (`tests/connection-manager.test.ts`) failed with `Connection … closed while
+  awaiting a response`. It did not reproduce in 40 runs of that file alone under
+  artificial CPU load, on both the commit before the feature (`0908fb8`) and the feature
+  (`425543b` and the two commits after it). **Its cause is unknown.** Rerun a red full
+  suite once before debugging, and treat a failure outside these two patterns as real.
 
 **The double has a power state, and it is explicit.** `startMockReceiver`
 defaults to a receiver that is **on** (`power: "on"`, which overrides the
@@ -1192,6 +1220,167 @@ PIs are static HTML in `*.sdPlugin/ui/` using SDPI Components v4
   runs a local server implementing the ECN protocol, so the Device IP dropdown can
   be tested with several fake receivers without owning multiple units. They share
   this machine's IP per interface; distinct models keep entries distinguishable.
+
+## Network interface binding (VPN bypass)
+
+A VPN can install a route for the receiver's address that is more specific than the LAN
+route; every packet then goes into the tunnel and the receiver is unreachable. The fix is
+an opt-in setting that makes the plugin's sockets leave through a chosen interface.
+`docs/interface-binding-spike-2026-11.md` has the measurements behind every mechanism
+choice below; read it before changing one.
+
+**Three modes**, parsed defensively by `parseBindingSettings` (`binding-settings.ts`):
+anything missing, malformed or oversized is `system`, because a broken value must never
+turn into a binding to an interface nobody chose.
+
+| mode | behaviour |
+|---|---|
+| `system` (default) | today's behaviour; the OS picks the route. **Never loads native code.** |
+| `priority` | ordered list; the first interface with an active, non-internal IPv4 address wins. `onNoneAvailable` decides: `system` (fall back) or `error` (fail). |
+| `pinned` | exactly one interface; missing means the connection fails, with no fallback. |
+
+Everything sits in a collapsed **Advanced** `<details>` section of the Device IP block
+that every PI shares (`renderDeviceIp` in `ui/eiscp-pi.js`), whose body is built on first open, so a panel nobody opens asks the
+plugin nothing. It writes through `setNetworkBinding` → `updateGlobalSettings`
+(`src/actions/network-binding.ts`), not sdpi's `global` attribute, for the reason the
+wake-on-press checkbox gives. The candidate list puts the interface whose subnet contains
+the action's receiver first (longest prefix wins, so a /24 LAN beats a /8 tunnel).
+
+**The mechanism differs per platform, and only the measurement decides it**
+(`mechanismFor` in `resolve.ts`):
+
+- **macOS and Windows: `localAddress`**, pure Node. Setting the source address is enough
+  to get past a real OpenVPN route on macOS and past a host route on Windows.
+- **Linux: `SO_BINDTODEVICE` through koffi** (`native-linux.ts`). The main routing table
+  ignores the source address, so `localAddress` goes into the tunnel anyway.
+- **The macOS result was first measured the wrong way round.** A blackhole route to
+  `lo0` served as the VPN stand-in, `localAddress` failed against it, and the conclusion
+  was "macOS needs native code". A real OpenVPN `utun` route reversed that. The
+  stand-in's only checked property was "more specific than the LAN route"; **a stand-in
+  must be the kind of route the real VPN installs**, or it tests a different kernel path.
+
+**A missing interface and a failing mechanism are different failures, on purpose**
+(`makeBoundSocket`, `src/adapter/net/index.ts`, which never throws into its caller):
+
+- A **missing interface** is a configuration outcome and follows the mode rules. On
+  Linux the kernel can still refuse a name the OS listed a moment ago (`ENODEV`); that
+  counts as missing too, and `BindingUnavailableError` carries it, so the Device IP
+  dropdown does not send the user to the macOS firewall settings for a setting they
+  chose themselves.
+- A failing **mechanism** is not the user's mistake: koffi missing or failing to load, a
+  native call failing with anything but `ENODEV`, a guard that cannot write its marker,
+  or native mode disabled after a crash. The plugin then uses **system routing**,
+  reports `native: "unavailable"`/`"disabled"` to the PI, and logs one warning per
+  distinct message (`status.ts`, bounded at 50) — a receiver that is offline is
+  retried every few seconds, and a warning per attempt would bury the log.
+- `setMechanismFailurePolicy("error")` makes a mechanism failure fail the connection
+  instead. The scripts set it; the plugin keeps `"system"`. A script told which
+  interface to use must not quietly measure the VPN route.
+- Known gap: in `priority` mode on Linux, an `ENODEV` on the chosen interface follows
+  `onNoneAvailable` at once; the **next** listed interface is not tried.
+
+**Native code runs under a crash marker** (`native-guard.ts`). A crash inside a foreign
+call kills the process before any `catch` or log line, so the only surviving trace is a
+file written before the call:
+
+- `guardedNative` writes the marker **synchronously** before each native section and
+  deletes it afterwards; a thrown error is not a crash and deletes it too. Nested
+  sections share the outermost marker.
+- **No writable marker, no native call.** An unguarded crash would loop forever because
+  nothing could ever record it, so the section is refused — which is a mechanism
+  failure, i.e. system routing. The directory (`<tmpdir>/<plugin id>`) is injected by
+  `plugin.ts`, because the adapter must not know the SDK's paths, and `guardedNative`
+  recreates it, because a temp cleaner may remove an empty directory mid-session.
+- At start, `recoverFromNativeCrash` turns a leftover marker into the persisted
+  `networkBinding.nativeDisabled` flag. The order is the point: applied in memory first
+  (a connect in between would overwrite the marker), then persisted through
+  `updateGlobalSettings`, **only then** the marker deleted. If the settings could not be
+  loaded, the marker stays for the next start. The parser keeps the flag even when the
+  rest of the value is invalid, since dropping it would re-enable code that crashed.
+- Re-enabling is the user's decision: the PI's "Re-enable native binding" button sends
+  `reenableNativeBinding`. Nothing clears the flag automatically.
+
+**koffi is never part of the bundle.** `rollup.config.mjs` marks it external,
+`scripts/copy-koffi.ts` (run by `npm run build` and `npm run watch`) ships it as files in
+`<plugin dir>/native/koffi/` — only the `linux_x64` and `linux_arm64` prebuilds, because
+only Linux uses it — and `native-linux.ts` loads it lazily from the path `plugin.ts`
+injects. The copy step checks the installed version against `package-lock.json`,
+verifies downloaded prebuilds against the lock file's `sha512` integrity, rejects a
+`.node` file under 200 000 bytes (a real one is about 1.1 MB), and fails the build with a non-zero exit. The reason it is
+loud: a plugin built without the files would fall back to system routing on Linux, and
+nobody would notice until a VPN user asked.
+
+**Four socket sites ask `makeBoundSocket` before they connect**, and none of them falls
+back to system routing when the binding refuses:
+
+- `transport.ts` (the control connection): a refusal reaches the caller through the
+  socket's own `error` event, so state and rejection follow the normal failure path.
+- `network-scanner.ts` `checkPort`: a refusal answers "not open"; a probe has no error
+  channel.
+- `art-http.ts`: `fetch` takes neither a local address nor a socket, so a bound request
+  goes through `node:http` with a **single-use `http.Agent` whose `createConnection`
+  returns the pinned socket**. The trap: with `agent: false`, Node 24 ignores the
+  `createConnection` option (measured: 0 calls), so the cover request would have used
+  system routing — exactly the failure this feature exists to prevent — and every test
+  that only checked the image would still pass. A response rejected early (bad status,
+  declared length over the cap) is cancelled through `discardBody`, or its socket stays
+  open until the receiver lets go. A refused binding means no cover; it is cosmetic.
+- `discover.ts` (UDP): restricts the broadcast to the bound interface's address and binds
+  the `dgram` socket there. **No native code for UDP**: the subnet broadcast works unbound
+  on Linux, and setting `SO_BINDTODEVICE` on a `dgram` socket needs the private
+  `socket._handle.fd` (deprecation `DEP0112`).
+
+**A change must reach sockets that already exist.** A binding applies only to sockets
+made after it, so a settings change calls `ConnectionManager.reconnectAll`, which drops
+every connected client and reconnects it on the next tick. Settings that arrive after
+the first connects do the same (`notifyBindingSettingsLoaded`, non-`system` modes only):
+the cache is empty until `getGlobalSettings()` resolves, and a connect made then used
+system routing. **Known gap:** if the global settings cannot be loaded at all, the cache
+stays empty for the whole session and every connect uses system routing, even with a
+pinned interface. Failing closed would need a design decision, for example blocking
+connects until the load succeeds.
+
+**Linux preconditions the plugin cannot fix:**
+
+- **Reverse-path filtering.** With `rp_filter` 1 (strict) on the LAN interface, the
+  SYN leaves through the LAN and the SYN-ACK is dropped silently, because the reverse
+  route points into the tunnel; discovery replies are dropped too. 2 (loose) works.
+  The effective value is the larger of `conf/all` and `conf/<interface>`. Changing it
+  needs root. **Known gap: nothing in `src/` reads it yet**, so the user sees a plain
+  timeout; the spike recommends reading `/proc/sys/net/ipv4/conf/*/rp_filter` and
+  saying so in the PI.
+- **The binding bypasses a route-based kill switch**: new bound connections succeeded
+  with the tunnel route replaced by `blackhole`, `unreachable` and `prohibit`. The
+  Advanced section says so in a `.pi-warn` line.
+- Unprivileged `SO_BINDTODEVICE` needs **kernel 5.7 or newer**; older kernels need
+  `CAP_NET_RAW`.
+
+**Measured on the real native path, 2026-11-27**, in an OrbStack Debian VM (kernel
+7.2.12, Node 24.22.3), with the shipped `native/koffi` build: a socket was bound to `lo`
+through real `SO_BINDTODEVICE` and connected as an unprivileged user; a device the
+kernel does not have gave `ENODEV`, reported as "not available"; a wrong koffi path and
+a missing marker directory both fell back to system routing with a warning and no
+exception. **No automated test covers this path** — the tests inject a fake koffi
+loader. The probe is not committed. To rerun it you need Linux, Node 24, and
+`native/koffi` from `npm run build`; call `setKoffiPath(<plugin dir>/native/koffi/index.cjs)`,
+`setGuardDirectory(<writable dir>)` and `createDeviceBoundSocket("lo")`, then
+`new net.Socket({ fd }).connect(...)` to a listener on `127.0.0.1`.
+
+**Not measured**: HTTP over a bound socket on macOS (same TCP path, so expected to
+work); a real OpenVPN with TLS and server-pushed routes; a firewall-based kill switch;
+kernels older than 5.7. The spike's section 7 has the full list.
+
+**CLI**: `npm run eiscp -- --interface <name> …` pins for that run, and
+`--interface-priority a,b,c` sets a priority list with `onNoneAvailable: "error"`
+(`scripts/lib/interface-args.ts`; never persisted). `EISCP_INTERFACE` and
+`EISCP_INTERFACE_PRIORITY` do the same, but only for scripts that call
+`applyInterfaceArgs` — today that is `eiscp-cli.ts` alone. The scripts load koffi from
+`node_modules`, not from `native/koffi`.
+
+**What it logs.** One warning per distinct binding problem (above), one INFO line per
+`reconnectAll` (`Network binding changed; reconnecting N receiver(s)`), one WARN when a
+crash flag is set (`native interface binding is disabled: … Re-enable it in the Advanced
+settings.`), and at DEBUG a cover request that was not made because the binding refused.
 
 ## Testing the live Property Inspector (CDP)
 
