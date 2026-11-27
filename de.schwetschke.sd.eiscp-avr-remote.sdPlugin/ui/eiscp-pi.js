@@ -230,7 +230,23 @@
 			"  only after the next track. Whichever way the receiver is set to deliver" +
 			"  artwork is left alone \u2014 that setting is shared with every other app on" +
 			"  your network." +
-			"</div>";
+			"</div>" +
+			// Everything about interface binding sits in this one closed section; the
+			// body is built on first open (see setupNetworkBinding), so a panel that
+			// never opens it asks the plugin nothing.
+			'<details id="netBindingDetails" class="pi-advanced">' +
+			"  <summary>Advanced</summary>" +
+			'  <div class="pi-hint">' +
+			"    Network interface: choose which network connection the plugin uses to reach the" +
+			"    receiver. Only needed when a VPN sends the receiver\u2019s address into the tunnel" +
+			"    and the receiver cannot be reached. Leave it on System routing otherwise." +
+			"  </div>" +
+			'  <div class="pi-warn">' +
+			"    On Linux a bound connection also bypasses a VPN kill switch that works with" +
+			"    routes: its traffic to the receiver leaves outside the tunnel." +
+			"  </div>" +
+			'  <div id="netBindingBody" class="pi-nb"></div>' +
+			"</details>";
 
 		// Applied here rather than left out of the markup above, so that assignment stays
 		// a single concatenated expression — `tests/pi-shared-block.test.ts` evaluates it
@@ -327,6 +343,8 @@
 			}
 		}
 
+		setupNetworkBinding(extras.querySelector("#netBindingDetails"), extras.querySelector("#netBindingBody"));
+
 		// Keep dependent UI (the Auto-Discover button) in step with either input.
 		const selectEl = document.querySelector('[setting="deviceIp"]');
 		if (selectEl) selectEl.addEventListener("valuechange", notifyIpChanged);
@@ -373,6 +391,256 @@
 			});
 		} catch (e) {
 			/* sdpi client not ready; the watchdog still offers the manual field */
+		}
+	}
+
+	// --- Network interface binding (Advanced) ---------------------------------
+	//
+	// Plain elements written through sendToPlugin, for the reason the wake switch
+	// gives: a `global`-bound sdpi component rewrites the whole settings object.
+	// The helpers up to `describeBinding` are pure and exported for the tests.
+
+	const NB_MODES = [
+		["system", "System routing (default)"],
+		["priority", "Prefer these interfaces"],
+		["pinned", "Pin one interface"],
+	];
+
+	/** A new array with the entry at `index` moved by `delta`; unchanged when it would fall off an end. */
+	function moveEntry(list, index, delta) {
+		const to = index + delta;
+		if (index < 0 || index >= list.length || to < 0 || to >= list.length) return list.slice();
+		const out = list.slice();
+		const [item] = out.splice(index, 1);
+		out.splice(to, 0, item);
+		return out;
+	}
+
+	/**
+	 * The value for `setNetworkBinding`, or `undefined` while it would be refused:
+	 * a priority list needs one name, a pin exactly one. The plugin refuses those
+	 * too; asking first keeps a half-finished choice from showing as an error.
+	 */
+	function bindingValue(model) {
+		if (model.mode === "system") return { mode: "system", interfaces: [], onNoneAvailable: "system" };
+		if (model.mode === "priority") {
+			if (model.order.length === 0) return undefined;
+			return { mode: "priority", interfaces: model.order.slice(), onNoneAvailable: model.onNone === "error" ? "error" : "system" };
+		}
+		if (model.mode === "pinned") {
+			if (!model.pinned) return undefined;
+			return { mode: "pinned", interfaces: [model.pinned], onNoneAvailable: "system" };
+		}
+		return undefined;
+	}
+
+	/** The editable model out of a plugin reply (settings as stored). */
+	function bindingModel(reply) {
+		const st = (reply && reply.settings) || {};
+		const mode = st.mode === "priority" || st.mode === "pinned" ? st.mode : "system";
+		const names = Array.isArray(st.interfaces) ? st.interfaces.filter((n) => typeof n === "string") : [];
+		return {
+			mode,
+			order: mode === "priority" ? names : [],
+			pinned: mode === "pinned" ? names[0] || "" : "",
+			onNone: st.onNoneAvailable === "error" ? "error" : "system",
+		};
+	}
+
+	/** Plain-language status lines, each `{ text, warn }`. */
+	function describeBinding(reply) {
+		const lines = [];
+		const status = (reply && reply.status) || {};
+		const mech = reply && reply.mechanism;
+		const st = (reply && reply.settings) || {};
+		if (status.active && status.active.name) {
+			const how = status.active.mechanism === "native-device" ? "bound to the device" : "bound to its address";
+			lines.push({ text: "In use: " + status.active.name + " (" + status.active.address + "), " + how + ".", warn: false });
+		} else if (!st.mode || st.mode === "system") {
+			lines.push({ text: "Using system routing.", warn: false });
+		} else {
+			lines.push({ text: "No interface in use yet; it is chosen when the plugin next connects.", warn: false });
+		}
+		if (status.lastWarning) lines.push({ text: status.lastWarning, warn: true });
+		if (mech === "native-device") {
+			const native = status.native;
+			if (st.nativeDisabled) {
+				lines.push({ text: "Native binding (Linux) is switched off: " + (st.nativeDisabled.reason || "a crash was detected") + ".", warn: true });
+			} else if (native === "unavailable") {
+				lines.push({ text: "Native binding (Linux) is unavailable; system routing is used.", warn: true });
+			} else if (native === "ok") {
+				lines.push({ text: "Native binding (Linux): working.", warn: false });
+			} else {
+				lines.push({ text: "Native binding (Linux): not used yet.", warn: false });
+			}
+		}
+		if (reply && reply.error) lines.push({ text: "Not saved: " + reply.error, warn: true });
+		return lines;
+	}
+
+	function nbEl(tag, className, text) {
+		const el = document.createElement(tag);
+		if (className) el.className = className;
+		if (text !== undefined) el.textContent = text;
+		return el;
+	}
+
+	function nbSelect(options, value, onChange) {
+		const sel = nbEl("select", "pi-nb-select");
+		for (const [v, label] of options) {
+			const o = document.createElement("option");
+			o.value = v;
+			o.textContent = label;
+			sel.appendChild(o);
+		}
+		sel.value = value;
+		sel.addEventListener("change", () => onChange(sel.value));
+		return sel;
+	}
+
+	function nbButton(label, title, onClick, disabled) {
+		const b = nbEl("button", "pi-nb-btn", label);
+		b.type = "button";
+		b.title = title;
+		b.disabled = !!disabled;
+		b.addEventListener("click", onClick);
+		return b;
+	}
+
+	/**
+	 * Build the section's body. Every name here came off the interface table or the
+	 * stored settings, so it goes in through `textContent`, never as markup.
+	 */
+	function setupNetworkBinding(details, body) {
+		if (!details || !body) return;
+		let reply;
+		let model = bindingModel(undefined);
+		let requested = false;
+
+		const send = (event, value) => {
+			try {
+				const msg = { event };
+				if (value !== undefined) msg.value = value;
+				SDPIComponents.streamDeckClient.send("sendToPlugin", msg);
+			} catch (e) {
+				/* sdpi client not ready */
+			}
+		};
+		const commit = () => {
+			const value = bindingValue(model);
+			if (value) send("setNetworkBinding", value);
+			else render();
+		};
+
+		function render() {
+			body.textContent = "";
+			if (!reply) {
+				body.appendChild(nbEl("div", "pi-hint", "Asking the plugin…"));
+				return;
+			}
+			const candidates = Array.isArray(reply.candidates) ? reply.candidates : [];
+			const suggested = typeof reply.suggested === "string" ? reply.suggested : "";
+			const label = (name) => {
+				const c = candidates.find((x) => x.name === name);
+				return c ? name + " (" + c.address + ")" : name + " (not available)";
+			};
+
+			const modeRow = nbEl("div", "pi-nb-row");
+			modeRow.appendChild(nbEl("span", "pi-nb-label", "Route through"));
+			modeRow.appendChild(
+				nbSelect(NB_MODES, model.mode, (mode) => {
+					model.mode = mode;
+					// A choice with nothing selected would be refused; start from the
+					// interface on the receiver's own network when there is one.
+					if (mode === "priority" && model.order.length === 0 && suggested) model.order = [suggested];
+					if (mode === "pinned" && !model.pinned && suggested) model.pinned = suggested;
+					commit();
+				}),
+			);
+			body.appendChild(modeRow);
+
+			if (model.mode === "priority") {
+				body.appendChild(nbEl("div", "pi-hint", "The first interface in the list that is connected is used. Order it with the arrows."));
+				model.order.forEach((name, i) => {
+					const row = nbEl("div", "pi-nb-row");
+					row.appendChild(nbEl("span", "pi-nb-name", label(name)));
+					row.appendChild(nbButton("↑", "Move up", () => { model.order = moveEntry(model.order, i, -1); commit(); }, i === 0));
+					row.appendChild(nbButton("↓", "Move down", () => { model.order = moveEntry(model.order, i, 1); commit(); }, i === model.order.length - 1));
+					row.appendChild(nbButton("Remove", "Remove from the list", () => { model.order = model.order.filter((_, j) => j !== i); commit(); }));
+					body.appendChild(row);
+				});
+				const addable = candidates.filter((c) => !model.order.includes(c.name));
+				if (addable.length > 0) {
+					const addRow = nbEl("div", "pi-nb-row");
+					addRow.appendChild(nbEl("span", "pi-nb-label", "Add"));
+					addRow.appendChild(
+						nbSelect([["", "Choose an interface…"], ...addable.map((c) => [c.name, c.name + " (" + c.address + ")"])], "", (name) => {
+							if (!name) return;
+							model.order = model.order.concat([name]);
+							commit();
+						}),
+					);
+					body.appendChild(addRow);
+				}
+				if (model.order.length === 0) body.appendChild(nbEl("div", "pi-warn", "Add at least one interface; nothing is saved until then."));
+				const noneRow = nbEl("div", "pi-nb-row");
+				noneRow.appendChild(nbEl("span", "pi-nb-label", "If none is connected"));
+				noneRow.appendChild(
+					nbSelect([["system", "Fall back to system routing"], ["error", "Show an error"]], model.onNone, (v) => {
+						model.onNone = v;
+						commit();
+					}),
+				);
+				body.appendChild(noneRow);
+			} else if (model.mode === "pinned") {
+				body.appendChild(nbEl("div", "pi-hint", "Only this interface is used. If it is not connected, the connection fails instead of falling back."));
+				const names = candidates.map((c) => c.name);
+				if (model.pinned && !names.includes(model.pinned)) names.push(model.pinned);
+				const pinRow = nbEl("div", "pi-nb-row");
+				pinRow.appendChild(nbEl("span", "pi-nb-label", "Interface"));
+				pinRow.appendChild(
+					nbSelect([["", "Choose an interface…"], ...names.map((n) => [n, label(n)])], model.pinned, (name) => {
+						model.pinned = name;
+						commit();
+					}),
+				);
+				body.appendChild(pinRow);
+				if (!model.pinned) body.appendChild(nbEl("div", "pi-warn", "Choose an interface; nothing is saved until then."));
+			}
+
+			// What is connected right now, so the user can tell a name from the list
+			// apart from the real thing.
+			const listTitle = nbEl("div", "pi-hint", candidates.length > 0 ? "Connected interfaces:" : "No connected IPv4 interface was found.");
+			body.appendChild(listTitle);
+			for (const c of candidates) {
+				body.appendChild(nbEl("div", "pi-nb-item", c.name + "  " + c.address + (c.suggested ? "  (on the receiver’s network)" : "")));
+			}
+
+			for (const line of describeBinding(reply)) body.appendChild(nbEl("div", line.warn ? "pi-warn" : "pi-hint", line.text));
+
+			const disabled = reply.settings && reply.settings.nativeDisabled;
+			if (disabled) {
+				body.appendChild(nbButton("Re-enable native binding", "Try the native binding again", () => send("reenableNativeBinding")));
+			}
+		}
+
+		details.addEventListener("toggle", () => {
+			if (!details.open || requested) return;
+			requested = true;
+			render();
+			send("getNetworkBinding");
+		});
+		try {
+			SDPIComponents.streamDeckClient.sendToPropertyInspector.subscribe((ev) => {
+				const p = ev && ev.payload ? ev.payload : ev;
+				if (!p || p.event !== "networkBinding") return;
+				reply = p;
+				// What the plugin stored is the truth, including a refusal.
+				model = bindingModel(p);
+				render();
+			});
+		} catch (e) {
+			/* sdpi client not ready; the section stays closed-looking */
 		}
 	}
 
@@ -598,5 +866,6 @@
 		onEffectiveIpChanged,
 		effectiveDeviceIp,
 		revealWhenValue,
+		netBinding: { moveEntry, bindingValue, bindingModel, describeBinding, setupNetworkBinding },
 	};
 })();

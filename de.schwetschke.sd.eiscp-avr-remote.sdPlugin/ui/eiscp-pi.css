@@ -154,3 +154,70 @@ body {
 	width: 0;
 	height: 0;
 }
+
+/* The collapsed "Advanced" section (network interface binding). Plain elements, so
+   every colour is stated; nothing is dimmed with opacity. */
+.pi-advanced {
+	margin: 12px 4px 4px;
+}
+
+.pi-advanced > summary {
+	color: #d8d8d8;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.pi-nb {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 6px;
+}
+
+.pi-nb-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.pi-nb-label {
+	color: #d8d8d8;
+	font-size: 12px;
+	min-width: 90px;
+}
+
+.pi-nb-name,
+.pi-nb-item {
+	color: #d8d8d8;
+	font-size: 12px;
+	font-family: monospace;
+}
+
+.pi-nb-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.pi-nb-item {
+	margin-left: 8px;
+}
+
+.pi-nb-select,
+.pi-nb-btn {
+	background: #3d3d3d;
+	color: #d8d8d8;
+	border: 1px solid #262626;
+	border-radius: 4px;
+	padding: 3px 6px;
+	font-size: 12px;
+}
+
+.pi-nb-select {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.pi-nb-btn:disabled {
+	color: #969696;
+}
