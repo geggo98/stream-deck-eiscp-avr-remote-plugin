@@ -192,7 +192,7 @@ export async function handleDeviceListMessage<T extends EiscpActionSettings>(
 
 		const result = await inFlight;
 		cache = result.cache;
-		items = buildItems(result.devices, { discoveryFailed: result.failed, pinned });
+		items = buildItems(result.devices, { discoveryFailed: result.failed, bindingFailure: result.bindingFailure, pinned });
 		if (result.blockedErrors) {
 			logger.warn(
 				`getDevices discovery blocked: ${result.blockedErrors.map((e) => `${e.interfaceAddress}: ${e.message}`).join("; ")}`,

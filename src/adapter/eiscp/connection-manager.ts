@@ -109,6 +109,40 @@ export class ConnectionManager {
 		}
 	}
 
+	/**
+	 * Drop every live connection and connect again, so the next socket is made with
+	 * whatever the network binding says *now*. Called when that setting changes.
+	 *
+	 * Only hosts that are connected are touched; a host that is down will pick the
+	 * new binding up on its own next connect. The reconnect is started in the
+	 * background, after the old sockets' `close` events have been delivered:
+	 * those report `disconnected`, and a `disconnected` arriving after the new
+	 * `connected` would leave a reachable receiver titled "Offline". A reconnect
+	 * that fails reports `connect-failed` and the status tracker's backoff probes
+	 * take it from there, exactly as for any receiver that vanishes.
+	 *
+	 * @returns the hosts that were dropped.
+	 */
+	reconnectAll(): string[] {
+		const dropped: Array<{ host: string; port: number }> = [];
+		for (const [host, client] of this.clients) {
+			if (!client.isConnected()) continue;
+			dropped.push({ host, port: client.getConnectionInfo().port });
+			client.disconnect();
+		}
+		if (dropped.length === 0) return [];
+		logger.info(`Network binding changed; reconnecting ${dropped.length} receiver(s)`);
+		// `destroy()` delivers `close` on the next tick; setImmediate runs after it.
+		setImmediate(() => {
+			for (const { host, port } of dropped) {
+				this.ensureConnected(host, port).catch((err) => {
+					logger.warn(`Reconnect to ${host} after a binding change failed: ${err}`);
+				});
+			}
+		});
+		return dropped.map((d) => d.host);
+	}
+
 	private async connectClient(host: string, port: number): Promise<EiscpClient> {
 		let client = this.clients.get(host);
 		// A port change is a reconfiguration: replace the pooled client

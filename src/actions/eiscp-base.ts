@@ -80,6 +80,11 @@ export interface GlobalSettings {
 	 * the copy it streams over the control connection. Default on.
 	 */
 	coverOverHttp?: boolean;
+	/**
+	 * Opt-in network interface binding (see src/adapter/net). Stored as plain JSON and
+	 * read only through `networkBindingSettings`, which parses it defensively.
+	 */
+	networkBinding?: JsonValue;
 	[key: string]: JsonValue;
 }
 

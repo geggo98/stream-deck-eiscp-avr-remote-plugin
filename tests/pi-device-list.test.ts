@@ -5,6 +5,7 @@
  */
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
+import { BindingUnavailableError } from "../src/adapter/net/index.ts";
 import {
 	buildItems,
 	CACHE_TTL_MS,
@@ -76,7 +77,7 @@ describe("buildItems", () => {
 			buildItems([], {
 				pinned: [
 					{ host: "receiver.local", model: "" },
-					{ host: "[31mnot-an-ip", model: "" },
+					{ host: "\u001b[31mnot-an-ip", model: "" },
 					{ host: "10.2.0.32", model: "" },
 				],
 			}),
@@ -326,5 +327,27 @@ describe("resolveDeviceList", () => {
 		assert.equal(res.failed, false);
 		assert.deepEqual(res.cache, { at: 42, devices: [] });
 		assert.deepEqual(res.devices, []);
+	});
+});
+
+describe("a failed interface binding", () => {
+	it("is named as such: the user is not sent to the Local Network permission", async () => {
+		const res = await resolveDeviceList({
+			isRefresh: true,
+			now: () => 1,
+			cache: undefined,
+			discover: () => Promise.reject(new BindingUnavailableError('Network interface binding: pinned interface "en7" is not available')),
+		});
+		assert.equal(res.failed, true);
+		assert.equal(res.bindingFailure, true);
+		const label = group(buildItems(res.devices, { discoveryFailed: res.failed, bindingFailure: res.bindingFailure })).label;
+		assert.doesNotMatch(label, /Local Network/);
+		assert.match(label, /network interface/);
+	});
+
+	it("any other failure keeps the permission hint", async () => {
+		const res = await resolveDeviceList({ isRefresh: true, now: () => 1, cache: undefined, discover: () => Promise.reject(new Error("boom")) });
+		assert.equal(res.bindingFailure, false);
+		assert.equal(group(buildItems(res.devices, { discoveryFailed: res.failed, bindingFailure: res.bindingFailure })).label, FAILED_LABEL);
 	});
 });

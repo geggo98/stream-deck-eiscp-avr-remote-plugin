@@ -1,3 +1,7 @@
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import streamDeck from "@elgato/streamdeck";
 
 import { EiscpButtonAction } from "./actions/eiscp-button";
@@ -7,7 +11,9 @@ import { EiscpDialIndicatorAction } from "./actions/eiscp-dial-indicator";
 import { NowPlayingDialAction } from "./actions/now-playing-dial";
 import { DEDICATED_ACTIONS } from "./actions/dedicated/index";
 import {
+	areGlobalSettingsLoaded,
 	coverOverHttpEnabled,
+	getCachedGlobalSettings,
 	type GlobalSettings,
 	markGlobalSettingsLoaded,
 	setCachedGlobalSettings,
@@ -19,6 +25,18 @@ import { ConnectionManager } from "./adapter/eiscp/connection-manager";
 import { getDeviceStatusTracker } from "./adapter/eiscp/device-status";
 import { setCoverHttpPolicy } from "./adapter/eiscp/now-playing";
 import { setAdapterLogger } from "./adapter/logging";
+import {
+	markNativeDisabledInMemory,
+	notifyBindingSettingsLoaded,
+	networkBindingSettings,
+	persistNativeDisabled,
+	recoverFromNativeCrash,
+	setNetworkBindingChangeHandler,
+} from "./actions/network-binding";
+import { setBindingSettingsProvider } from "./adapter/net/index";
+import { setKoffiPath } from "./adapter/net/native-linux";
+import { clearCrashMarker, readCrashMarker, setGuardDirectory } from "./adapter/net/native-guard";
+import { resetBindStatus } from "./adapter/net/status";
 
 // TRACE makes the SDK dump every WebSocket frame, which means complete settings
 // objects, LAN IPs and the whole learned-name map land in the plugin's log files
@@ -81,6 +99,36 @@ setGlobalSettingsWriter((gs) => streamDeck.settings.setGlobalSettings(gs));
 // read so the adapter stays independent of it, like the logger and the settings writer.
 setCoverHttpPolicy(() => coverOverHttpEnabled());
 
+// Opt-in network interface binding. All of this is inert in the default `system`
+// mode; it has to be wired before anything can connect.
+//
+// - Crash marker directory: a native section writes a marker file before it runs and
+//   deletes it afterwards. It lives under the temp directory, named after the plugin.
+//   The adapter must not know the SDK's paths, and refuses native sections when no
+//   writable directory was set, so a failure here only disables the native path.
+// - koffi ships next to the bundle (`<plugin dir>/native/koffi/index.cjs`, the bundle is
+//   `<plugin dir>/bin/plugin.js`); it is loaded lazily and only on Linux in a non-system mode.
+// - The settings provider reads the cache, so a change takes effect at the next connect.
+try {
+	const markerDir = join(tmpdir(), "de.schwetschke.sd.eiscp-avr-remote");
+	mkdirSync(markerDir, { recursive: true, mode: 0o700 });
+	setGuardDirectory(markerDir);
+} catch (err) {
+	streamDeck.logger.warn(`native-binding crash marker directory unavailable; native binding stays off: ${err}`);
+}
+try {
+	setKoffiPath(fileURLToPath(new URL("../native/koffi/index.cjs", import.meta.url)));
+} catch (err) {
+	streamDeck.logger.warn(`could not locate the bundled koffi: ${err}`);
+}
+setBindingSettingsProvider(() => networkBindingSettings(getCachedGlobalSettings()));
+// A changed binding only applies to sockets made afterwards, so drop the live ones;
+// the status tracker and name discovery recover through their normal reconnect/backoff.
+setNetworkBindingChangeHandler(() => {
+	resetBindStatus();
+	ConnectionManager.getInstance().reconnectAll();
+});
+
 // Always-on passive name discovery (learns option names from the receiver's display).
 registerDiscovery(ConnectionManager.getInstance());
 
@@ -104,5 +152,27 @@ streamDeck.settings
 		// Only now may anything write the global settings back: until this point
 		// the cache every writer merges over is empty (see whenGlobalSettingsLoaded).
 		markGlobalSettingsLoaded();
+		// Synchronously after the gate opens, so nothing connects (and so nothing
+		// overwrites the marker) in between.
+		// After the recovery, so a freshly set crash flag is already in force; connections
+		// made before the settings arrived used system routing and are made again.
+		return recoverNativeCrash(true).then(() => notifyBindingSettingsLoaded(gs));
 	})
-	.catch((err) => streamDeck.logger.error(`Failed to load global settings: ${err}`));
+	.catch((err) => {
+		streamDeck.logger.error(`Failed to load global settings: ${err}`);
+		// Keep a leftover marker: without the settings the flag cannot be persisted.
+		return recoverNativeCrash(false);
+	});
+
+/** Never rejects; see recoverFromNativeCrash. */
+function recoverNativeCrash(settingsLoaded: boolean): Promise<unknown> {
+	return recoverFromNativeCrash({
+		settingsLoaded: settingsLoaded && areGlobalSettingsLoaded(),
+		readMarker: readCrashMarker,
+		clearMarker: clearCrashMarker,
+		applyInMemory: markNativeDisabledInMemory,
+		persist: persistNativeDisabled,
+		now: () => new Date(),
+		log: streamDeck.logger,
+	});
+}

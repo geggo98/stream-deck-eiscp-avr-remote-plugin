@@ -23,6 +23,7 @@
 
 import dgram from "node:dgram";
 import { networkInterfaces } from "node:os";
+import { makeBoundSocket, type MakeBoundSocketOptions } from "../net/index.ts";
 import { scopedLogger } from "../logging.ts";
 import { encodePacket, decodePacket, parseIscpMessage, stripTerminators } from "./protocol.ts";
 import type { EncodedPacket, EiscpPacket, IscpMessage } from "./protocol.ts";
@@ -105,6 +106,11 @@ export interface EiscpDiscoveryOptions {
 	unitTypes?: DiscoveryUnitType[];
 	/** Capture raw data for test fixtures */
 	capture?: boolean;
+	/**
+	 * Test seam for the opt-in interface binding (interface table, platform). When a
+	 * binding is active, only that interface is scanned; no native code is involved.
+	 */
+	binding?: MakeBoundSocketOptions;
 }
 
 /**
@@ -343,13 +349,14 @@ function calculateBroadcastAddress(address: string, netmask: string): string {
  *
  * @returns Array of interface info
  */
-export function getBroadcastInterfaces(): Array<{
+export function getBroadcastInterfaces(
+	interfaces: NodeJS.Dict<import("node:os").NetworkInterfaceInfo[]> = networkInterfaces(),
+): Array<{
 	address: string;
 	netmask: string;
 	broadcast?: string;
 	family: string;
 }> {
-	const interfaces = networkInterfaces();
 	const results: Array<{
 		address: string;
 		netmask: string;
@@ -398,6 +405,7 @@ export async function discoverEiscpDevicesStreaming(
 		unitTypes = [DiscoveryUnitType.ONKYO, DiscoveryUnitType.PIONEER],
 		capture = false,
 		onDevice,
+		binding,
 		onCapture,
 		onError,
 	} = options;
@@ -423,7 +431,17 @@ export async function discoverEiscpDevicesStreaming(
 
 	try {
 		// Get interfaces for broadcast
-		const interfaces = getBroadcastInterfaces();
+		const interfaces = getBroadcastInterfaces(binding?.interfaces);
+
+		// Opt-in interface binding: scan only the chosen interface. "system" and
+		// "fallback" leave the list alone; "failed" ends discovery with the reason.
+		const bound = makeBoundSocket("", { ...binding, udp: true });
+		if (bound.kind === "failed") throw bound.error;
+		if (bound.kind === "bound") {
+			for (let i = interfaces.length - 1; i >= 0; i--) {
+				if (interfaces[i]!.address !== bound.address) interfaces.splice(i, 1);
+			}
+		}
 
 		if (interfaces.length === 0) {
 			throw new Error("No network interfaces available for broadcast discovery");

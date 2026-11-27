@@ -78,6 +78,10 @@ export interface MockReceiverOptions {
 		neverEnds?: boolean;
 		/** Claim this many bytes in a (standard) Content-Length header. Default: none. */
 		declaredLength?: number;
+		/** Send the body in chunks, so no Content-Length is declared and only the byte count can stop a reader. */
+		chunked?: boolean;
+		/** Answer every request with this status and a body that never ends (an error page that keeps the socket busy). */
+		holdOpenStatus?: number;
 	};
 	/**
 	 * Announce the cover as a URL (`NJA` image type 2) rather than streaming it.
@@ -237,6 +241,8 @@ export interface MockReceiver {
 	port: number;
 	/** Base URL of the mock's web server, when `http` was requested. */
 	httpUrl?: string;
+	/** Sockets of the cover web server that are still open. */
+	httpOpenConnections(): number;
 	/** Announce the cover the way LINK mode does, as a single URL frame. */
 	announceArtUrl(): void;
 	/**
@@ -585,9 +591,15 @@ export async function startMockReceiver(options: MockReceiverOptions = {}): Prom
 	const artPath = options.http?.path ?? "/album_art.cgi";
 	let httpServer: HttpServer | undefined;
 	let httpUrl: string | undefined;
+	const httpSockets = new Set<import("node:net").Socket>();
 	if (options.http) {
 		const art = options.http.art;
 		httpServer = createHttpServer((req, res) => {
+			if (options.http?.holdOpenStatus !== undefined) {
+				res.writeHead(options.http.holdOpenStatus, { "Content-Type": "text/plain" });
+				res.write("x");
+				return; // never ended: the client has to let go
+			}
 			if ((req.url ?? "").split("?")[0] !== artPath || !art) {
 				res.writeHead(404).end();
 				return;
@@ -609,7 +621,17 @@ export async function startMockReceiver(options: MockReceiverOptions = {}): Prom
 				res.on("close", () => clearInterval(timer));
 				return;
 			}
+			if (options.http?.chunked) {
+				// A write before end() makes Node use chunked encoding: no length is declared.
+				res.write(art);
+				res.end(art);
+				return;
+			}
 			res.end(art);
+		});
+		httpServer.on("connection", (socket) => {
+			httpSockets.add(socket);
+			socket.on("close", () => httpSockets.delete(socket));
 		});
 		await new Promise<void>((resolve) => httpServer!.listen(0, "127.0.0.1", resolve));
 		httpUrl = `http://127.0.0.1:${(httpServer.address() as { port: number }).port}`;
@@ -623,6 +645,8 @@ export async function startMockReceiver(options: MockReceiverOptions = {}): Prom
 	return {
 		port,
 		httpUrl,
+		/** Sockets of the cover web server that are still open. */
+		httpOpenConnections: () => httpSockets.size,
 		received,
 		sockets,
 		state,
