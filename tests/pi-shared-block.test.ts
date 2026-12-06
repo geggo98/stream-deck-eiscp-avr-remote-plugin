@@ -310,3 +310,59 @@ describe("the network binding panel renders names as text", () => {
 		assert.ok(texts.some((t) => t.includes(hostile)), "the name was rendered at all");
 	});
 });
+
+// Source of the expected behaviour: the OpenDeck 2.14.3 measurement of 2026-12-06 (a
+// getDevices request sent before propertyInspectorDidAppear gets no answer; a repeat
+// after it does). Coverage contribution: retryDeviceList and its answered/unanswered branches.
+describe("the device-list request is repeated until the plugin answers", () => {
+	function load() {
+		const window: Record<string, any> = {};
+		vm.runInNewContext(source, { window, document: {}, setTimeout, clearTimeout, console });
+		return window.EiscpPI as { retryDeviceList: Function; DEVICE_LIST_RETRY_MS: number[] };
+	}
+
+	/** A scheduler that records delays and lets the test fire them in order. */
+	function fakeClock() {
+		const jobs: { ms: number; fn: () => void; cancelled: boolean }[] = [];
+		return {
+			jobs,
+			schedule: (fn: () => void, ms: number) => jobs.push({ ms, fn, cancelled: false }) - 1,
+			cancel: (id: number) => (jobs[id]!.cancelled = true),
+			fireAll: () => jobs.forEach((j) => !j.cancelled && j.fn()),
+		};
+	}
+
+	it("sends again after each delay while nothing has answered", () => {
+		const { retryDeviceList, DEVICE_LIST_RETRY_MS } = load();
+		const clock = fakeClock();
+		let sent = 0;
+		retryDeviceList(() => sent++, () => false, DEVICE_LIST_RETRY_MS, clock.schedule, clock.cancel);
+		assert.deepEqual(clock.jobs.map((j) => j.ms), Array.from(DEVICE_LIST_RETRY_MS));
+		clock.fireAll();
+		assert.equal(sent, DEVICE_LIST_RETRY_MS.length);
+	});
+
+	it("sends nothing once the plugin has answered", () => {
+		const { retryDeviceList, DEVICE_LIST_RETRY_MS } = load();
+		const clock = fakeClock();
+		let sent = 0;
+		retryDeviceList(() => sent++, () => true, DEVICE_LIST_RETRY_MS, clock.schedule, clock.cancel);
+		clock.fireAll();
+		assert.equal(sent, 0);
+	});
+
+	it("the retries end before the manual-IP watchdog fires (6 s)", () => {
+		const { DEVICE_LIST_RETRY_MS } = load();
+		assert.ok(Math.max(...DEVICE_LIST_RETRY_MS) < 6000);
+	});
+
+	it("cancel stops the pending retries", () => {
+		const { retryDeviceList, DEVICE_LIST_RETRY_MS } = load();
+		const clock = fakeClock();
+		let sent = 0;
+		const stop = retryDeviceList(() => sent++, () => false, DEVICE_LIST_RETRY_MS, clock.schedule, clock.cancel);
+		stop();
+		clock.fireAll();
+		assert.equal(sent, 0);
+	});
+});

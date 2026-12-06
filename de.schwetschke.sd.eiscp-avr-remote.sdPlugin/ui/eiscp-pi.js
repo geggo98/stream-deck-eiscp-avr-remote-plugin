@@ -19,6 +19,26 @@
 	/** The appended block of plugin-wide settings; one per panel. */
 	const SHARED_SETTINGS_ID = "eiscpSharedSettings";
 	const DEVICE_LIST_TIMEOUT_MS = 6000;
+	// When the first request is lost, ask again. OpenDeck drops a message the PI sends
+	// before its `propertyInspectorDidAppear` (measured 2026-12-06 on OpenDeck 2.14.3: the
+	// first `getDevices` got no answer, a repeat after the PI had appeared did). Stream
+	// Deck does not need this, so the retries stop at the first reply; both delays sit
+	// inside DEVICE_LIST_TIMEOUT_MS so the manual-IP fallback still comes last.
+	const DEVICE_LIST_RETRY_MS = [1500, 3500];
+
+	/**
+	 * Re-send the device-list request after each delay until `isAnswered()` is true.
+	 * `schedule` is `setTimeout`-shaped; injected so a test needs no real clock.
+	 * @returns a function that cancels the timers still pending.
+	 */
+	function retryDeviceList(send, isAnswered, delays, schedule, cancel) {
+		const ids = delays.map((ms) =>
+			schedule(() => {
+				if (!isAnswered()) send();
+			}, ms),
+		);
+		return () => ids.forEach((id) => cancel(id));
+	}
 
 	// Anything that depends on "is a usable device IP configured?" registers here:
 	// the Device IP select, the custom-IP field and the plugin-wide global setting
@@ -242,8 +262,9 @@
 			"    and the receiver cannot be reached. Leave it on System routing otherwise." +
 			"  </div>" +
 			'  <div class="pi-warn">' +
-			"    On Linux a bound connection also bypasses a VPN kill switch that works with" +
-			"    routes: its traffic to the receiver leaves outside the tunnel." +
+			"    On Linux a bound connection leaves outside the tunnel: it passes a VPN" +
+			"    kill switch that works with routes or allows the LAN. A strict firewall" +
+			"    kill switch still blocks it: the connection then times out." +
 			"  </div>" +
 			'  <div id="netBindingBody" class="pi-nb"></div>' +
 			"</details>";
@@ -371,6 +392,20 @@
 			manualForced = true;
 			if (refreshCustomVisibility) refreshCustomVisibility();
 		}, DEVICE_LIST_TIMEOUT_MS);
+
+		retryDeviceList(
+			() => {
+				try {
+					SDPIComponents.streamDeckClient.send("sendToPlugin", { event: "getDevices" });
+				} catch (e) {
+					/* sdpi client not ready; the watchdog above still offers the manual field */
+				}
+			},
+			() => answered,
+			DEVICE_LIST_RETRY_MS,
+			setTimeout,
+			clearTimeout,
+		);
 
 		// The plugin answers immediately from what it already knows (last used
 		// receiver, previous scan) and refreshes the list in the background, so the
@@ -855,6 +890,8 @@
 	}
 
 	window.EiscpPI = {
+		retryDeviceList,
+		DEVICE_LIST_RETRY_MS,
 		renderDeviceIp,
 		setupCustomToggle,
 		buildCommandSelect,
