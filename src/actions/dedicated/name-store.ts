@@ -17,11 +17,10 @@
  * Learned names are cached in memory and persisted (debounced) to Stream Deck
  * global settings, merged so the device IP is never clobbered.
  */
-import { streamDeck } from "@elgato/streamdeck";
 import { sanitiseDeviceText } from "../../adapter/eiscp/device-text.ts";
 import { parsePlayStatus } from "../../adapter/eiscp/play-status.ts";
 import { equalsSpecValue, matchesSpecValue, sameLabel } from "../../adapter/eiscp/spec-labels.ts";
-import { truncateForLog } from "../../adapter/logging.ts";
+import { scopedLogger, truncateForLog } from "../../adapter/logging.ts";
 import {
 	decodeDisplayText,
 	formatCommandValue,
@@ -32,7 +31,7 @@ import {
 } from "../eiscp-base.ts";
 import { effectiveOverride, type OptionOverride } from "./option-names.ts";
 
-const logger = streamDeck.logger.createScope("Names");
+const logger = scopedLogger("Names");
 
 export type TrackedCommand = "LMD" | "SLI";
 
@@ -878,7 +877,7 @@ async function persist(): Promise<void> {
 		dirty = true;
 		persistRetries++;
 		const delay = Math.min(PERSIST_DEBOUNCE_MS * 2 ** persistRetries, 60_000);
-		streamDeck.logger.error(`name-store: failed to persist names (retrying in ${delay} ms): ${err}`);
+		logger.error(`name-store: failed to persist names (retrying in ${delay} ms): ${err}`);
 		if (persistTimer) clearTimeout(persistTimer);
 		persistTimer = setTimeout(() => void persist(), delay);
 		persistTimer.unref?.();

@@ -12,9 +12,8 @@
  * The lock is taken synchronously before `runSweep`'s first await, so the second
  * call is made without yielding to the event loop and the assertions do not race.
  *
- * Note this file imports `dedicated/discovery.ts`, which transitively imports the
- * SDK; the lock lives next to the handler it protects. That is why the
- * mock-receiver-based transport tests live in separate, SDK-free files.
+ * `dedicated/discovery.ts` is SDK-free (the Property Inspector handler lives in
+ * `discover-message.ts`), so this file does not rotate the SDK's log files on import.
  */
 
 import { strict as assert } from "node:assert";
