@@ -1,4 +1,4 @@
-# Accepted advisories for osv-scanner (the pre-push hook and `npm run scan`).
+# Accepted advisories for osv-scanner (the pre-push hook, `npm run scan` and the CI gate `npm run scan:vulns`).
 # Every entry needs a reason and an expiry date, so it comes back for review.
 
 # zod 3.25.76 is a transitive dependency of @elgato/utils, which @elgato/streamdeck 2.1.0

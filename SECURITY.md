@@ -123,6 +123,9 @@ The scan covers `package-lock.json` (the npm tree). It does **not** cover
 file only locks dev-time manifest-generation tooling (`ajv`, `@std/*`) and is not
 shipped in the packed plugin.
 
+Advisories that the scan deliberately ignores are listed in `osv-scanner.toml`; see
+"Accepted advisories" below.
+
 ## Vendored Property Inspector dependency
 
 The Property Inspectors used to load `sdpi-components.js` from
@@ -266,10 +269,11 @@ newer advisories against the resolved 5.0.9:
 5.0.10), [GHSA-q2hr-2g5m-vwhr](https://github.com/advisories/GHSA-q2hr-2g5m-vwhr)
 (fixed in 5.0.12) and
 [GHSA-qhr7-859c-m2p7](https://github.com/advisories/GHSA-qhr7-859c-m2p7) (fixed in
-5.0.11). The override therefore moved to `^5.0.12`.
+5.0.11). The override therefore moved to `^5.0.12`; `package-lock.json` now resolves
+5.1.2.
 
 `brace-expansion` is a small, stable glob-brace utility and the consumer is
-dev-only tooling. Verified after the override: `npm run typecheck`, `npm test`,
+dev-only tooling. Verified after the original `^5.0.8` override: `npm run typecheck`, `npm test`,
 `npm run build`, `npm run validate` and `npm run pack` all pass, and
 `npm run scan:vulns` reports no issues. Drop the override once `minimatch` widens
 its range.
@@ -297,7 +301,7 @@ array schema without a length limit exhausts memory when it validates a huge arr
   the option-list schemas of `lists/option.js`, which the plugin does not call. No
   receiver or network data goes through zod.
 - **Why it is not fixed.** The fix is in zod 4, which `@elgato/utils` 0.7.1
-  (SDK 3.x) uses. That is a major SDK upgrade.
+  uses; that version comes with `@elgato/streamdeck` 3.x. That is a major SDK upgrade.
 - **Checked** on 2026-12-06 with a grep of `src/` for imports of `zod` and
   `@elgato/utils`.
 - **Limit.** The reasoning holds only for the current use. Check it again if the plugin
