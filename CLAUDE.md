@@ -786,24 +786,30 @@ real device; echoes sets with UP/DOWN/TG semantics). Transport, client, and
 ConnectionManager behaviour tests run against it — prefer it over ad-hoc
 `net.createServer` mocks.
 
-- **The full `npm test` run fails intermittently, and the cause is known for one of
-  the two failures.** Since the interface-binding feature landed, the full suite
-  (about 1200 tests) failed in 4 of about 14 runs (about 29 %), always in a test file
-  that imports `src/actions/dedicated/name-store.ts` or `discovery.ts`
-  (`auto-return`, `name-store`, `name-store-capture`, `discovery-guards`), with
-  `ENOENT … rename logs/stream_deck_pioneer.0.log`. Both modules import
-  `@elgato/streamdeck`, which rotates its log files as an import side effect, and
-  parallel test processes race on the rename — the rule under "Adapter layer must not
-  import `@elgato/streamdeck`" above, broken before this feature. The commit before the
-  feature (`0908fb8`) passed 4 of 4 full runs; the larger suite changed the timing, not
-  the bug. The fix is
-  to make both modules SDK-free (inject the logger and the PI sender). The second
-  failure happened once in about 14 runs: `ensureConnected reconnects a disconnected
-  client` (`tests/connection-manager.test.ts`) failed with `Connection … closed while
-  awaiting a response`. It did not reproduce in 40 runs of that file alone under
-  artificial CPU load, on both the commit before the feature (`0908fb8`) and the feature
-  (`425543b` and the two commits after it). **Its cause is unknown.** Rerun a red full
-  suite once before debugging, and treat a failure outside these two patterns as real.
+- **The full `npm test` run had two intermittent failures; one is fixed, one is still
+  open.**
+  - **Fixed: the SDK log-rotation race.** After the interface-binding feature landed,
+    the full suite (about 1200 tests) failed in 4 of about 14 runs (about 29 %), always
+    in a test file that imported `src/actions/dedicated/name-store.ts` or
+    `discovery.ts`, with `ENOENT … rename logs/stream_deck_pioneer.0.log`. Both modules
+    imported `@elgato/streamdeck`, which rotates its log files as an import side
+    effect, and parallel test processes raced on the rename. That broke the rule under
+    "Adapter layer must not import `@elgato/streamdeck`" above. Both modules now log
+    through `scopedLogger` (`src/adapter/logging.ts`), and the PI's Auto-Discover
+    handler (`handleDiscoverMessage`, which needs `streamDeck.ui`) moved into
+    `src/actions/dedicated/discover-message.ts`. `tests/sdk-free-closure.test.ts` walks
+    the relative-import closure of both modules and fails on any `@elgato/streamdeck`
+    import; a control case proves the walk can fail. After the fix the full suite
+    (1221 tests) passed 6 of 6 consecutive runs, and no test file reaches the SDK any
+    more.
+  - **Open: `ensureConnected reconnects a disconnected client`**
+    (`tests/connection-manager.test.ts`) failed once in about 14 runs with
+    `Connection … closed while awaiting a response`. It did not reproduce in 40 runs of
+    that file alone under artificial CPU load, on both the commit before the feature
+    (`0908fb8`) and the feature (`425543b` and the two commits after it). **Its cause
+    is unknown.**
+
+  Rerun a red full suite once before debugging, and treat any other failure as real.
 
 **The double has a power state, and it is explicit.** `startMockReceiver`
 defaults to a receiver that is **on** (`power: "on"`, which overrides the
@@ -1276,8 +1282,12 @@ the action's receiver first (longest prefix wins, so a /24 LAN beats a /8 tunnel
 - `setMechanismFailurePolicy("error")` makes a mechanism failure fail the connection
   instead. The scripts set it; the plugin keeps `"system"`. A script told which
   interface to use must not quietly measure the VPN route.
-- Known gap: in `priority` mode on Linux, an `ENODEV` on the chosen interface follows
-  `onNoneAvailable` at once; the **next** listed interface is not tried.
+- **In `priority` mode a refused interface moves on to the next one.** When the kernel
+  refuses the chosen interface with `ENODEV` (Linux), `makeBoundSocket` adds it to a
+  `refused` set, re-resolves with `resolveBinding(..., skip)` and tries the next listed
+  interface. Only when none is left does `onNoneAvailable` decide. `pinned` never moves
+  on. The loop is bounded by the number of listed interfaces. This closed the earlier
+  known gap, in which an `ENODEV` went straight to `onNoneAvailable`.
 
 **Native code runs under a crash marker** (`native-guard.ts`). A crash inside a foreign
 call kills the process before any `catch` or log line, so the only surviving trace is a
@@ -1346,14 +1356,62 @@ connects until the load succeeds.
   SYN leaves through the LAN and the SYN-ACK is dropped silently, because the reverse
   route points into the tunnel; discovery replies are dropped too. 2 (loose) works.
   The effective value is the larger of `conf/all` and `conf/<interface>`. Changing it
-  needs root. **Known gap: nothing in `src/` reads it yet**, so the user sees a plain
-  timeout; the spike recommends reading `/proc/sys/net/ipv4/conf/*/rp_filter` and
-  saying so in the PI.
-- **The binding bypasses a route-based kill switch**: new bound connections succeeded
-  with the tunnel route replaced by `blackhole`, `unreachable` and `prohibit`. The
-  Advanced section says so in a `.pi-warn` line.
+  needs root. **The plugin detects it but does not fix it:**
+  `src/adapter/net/linux-checks.ts` reads `/proc/sys/net/ipv4/conf/all/rp_filter` and
+  `/proc/sys/net/ipv4/conf/<interface>/rp_filter`. A native bind that succeeds with an
+  effective value of 1 gets a warning in its status: replies may be dropped, set both
+  sysctls to 2. It is logged once per distinct text and shown in the PI. The
+  wording says "may" because the check does not prove that the reverse route points
+  into a tunnel. Limits: the plugin never writes the sysctl, the PI shows the warning
+  only as the last binding warning, and nothing blocks the connection.
+- **Which kill switches the binding bypasses, measured 2026-12-06 with nftables:** a
+  route-based one (new bound connections succeeded with the tunnel route replaced by
+  `blackhole`, `unreachable` and `prohibit`) and a firewall one that also accepts the LAN
+  subnet ("allow LAN"). A **strict** firewall kill switch (output `policy drop`, only the
+  tunnel and the VPN server accepted) still drops the bound SYN on the LAN interface; the
+  connect then times out with no policy message. The Advanced section says so in a
+  `.pi-warn` line. Spike section 4a has the tables.
 - Unprivileged `SO_BINDTODEVICE` needs **kernel 5.7 or newer**; older kernels need
   `CAP_NET_RAW`.
+
+**Linux under OpenDeck.** Researched 2026-12-06 by reading the upstream
+`nekename/OpenDeck` source, then measured the same day by running the plugin in
+OpenDeck 2.14.3 on NixOS 25.11 (aarch64, Parallels VM) with a virtual Stream Deck +
+registered by a small fake-device plugin:
+
+- OpenDeck starts a Node plugin with the system `node` from `PATH` and requires version
+  20 or newer. It does not read the manifest's `Nodejs` key or
+  `Software.MinimumVersion`.
+- On Linux it accepts a manifest whose `OS` lists only `mac` and `windows`. Any
+  `windows` entry marks the plugin as supported, and a `.js` `CodePath` takes the Node
+  branch before the Wine branch.
+- **So the manifest deliberately has no `linux` entry.** The published Elgato manifest
+  schema allows only `mac` and `windows` for `OS[].Platform`, with `maxItems` 2, so a
+  `linux` entry would fail `npm run verify:manifest`.
+- **Measured: the plugin runs unmodified.** OpenDeck started `bin/plugin.js` under the
+  system Node (v24.18.0 from nixpkgs), and the plugin logged `passive name discovery
+  registered`, i.e. every action registered. Key events and `setImage` worked.
+- **OpenDeck does not echo `didReceiveGlobalSettings` to the plugin** after
+  `setGlobalSettings`, same as Stream Deck; it goes to the PI only. `getGlobalSettings`
+  is answered at start, so the settings gate opens. The `updateGlobalSettings` funnel
+  therefore holds as written.
+- **koffi loads** from `native/koffi` on NixOS, with and without `programs.nix-ld`, and
+  the plugin's own path made `setsockopt(…, SO_BINDTODEVICE, "enp0s5\0", 7) = 0` as an
+  unprivileged user. `ldd` reports `libstdc++.so.6 => not found` for the `.node` file,
+  but the running Node already has that library loaded, so the load succeeds.
+- **The PI never connected with `script-src 'self'`.** OpenDeck appends an inline
+  `<script>` shim to every PI page, which calls `connectElgatoStreamDeckSocket`; the
+  strict CSP blocked it. Fixed by allowing `'unsafe-inline'` in `script-src` on every
+  PI page (user decision, 2026-12-06; `SECURITY.md` has the reasoning and what it costs).
+- **The first `getDevices` is lost.** OpenDeck preloads PI pages, so the request reaches
+  the plugin before `propertyInspectorDidAppear` and the SDK drops the reply. The PI now
+  asks again: `retryDeviceList` in `ui/eiscp-pi.js` re-sends after 1500 ms and 3500 ms
+  (`DEVICE_LIST_RETRY_MS`) and stops at the first reply, so Stream Deck sees no extra
+  request.
+- **The Command dropdown in the PI stayed empty in OpenDeck.** Cause not diagnosed.
+- Not tested: a real deck (OpenDeck's USB path and udev rules), a real receiver (the
+  connect went to a TCP stand-in without eISCP, so commands, now-playing and cover art
+  are untested there), x86_64, and the runtime layout switching of `np-panel.json`.
 
 **Measured on the real native path, 2026-11-27**, in an OrbStack Debian VM (kernel
 7.2.12, Node 24.22.3), with the shipped `native/koffi` build: a socket was bound to `lo`
@@ -1366,9 +1424,14 @@ loader. The probe is not committed. To rerun it you need Linux, Node 24, and
 `setGuardDirectory(<writable dir>)` and `createDeviceBoundSocket("lo")`, then
 `new net.Socket({ fd }).connect(...)` to a listener on `127.0.0.1`.
 
+**Measured 2026-12-06** (spike sections 3 and 4a): real OpenVPN in TLS mode with a
+server-pushed `/32` route. On Linux `SO_BINDTODEVICE` beats it unless `rp_filter` is 1;
+`localAddress` does not. On macOS `localAddress` beats it (TCP, `nc -s`).
+`redirect-gateway def1` alone leaves a receiver in the connected LAN subnet on the LAN.
+
 **Not measured**: HTTP over a bound socket on macOS (same TCP path, so expected to
-work); a real OpenVPN with TLS and server-pushed routes; a firewall-based kill switch;
-kernels older than 5.7. The spike's section 7 has the full list.
+work); kernels older than 5.7 (OrbStack shares one fixed kernel); firewall kill switches
+other than nftables output rules. The spike's section 7 has the full list.
 
 **CLI**: `npm run eiscp -- --interface <name> …` pins for that run, and
 `--interface-priority a,b,c` sets a priority list with `onNoneAvailable: "error"`

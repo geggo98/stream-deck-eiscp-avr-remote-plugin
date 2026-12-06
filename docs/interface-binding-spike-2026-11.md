@@ -7,8 +7,14 @@ not bypass the VPN route there. On macOS, B fails only against an artificial bla
 out not to represent a real VPN. The native macOS option `IP_BOUND_IF` (Mechanism C) worked
 in every macOS case and stays documented as an optional second step.
 
-All measurements were taken on 2026-11-27. A first macOS run used a blackhole route as the
-VPN stand-in and concluded that B fails on macOS. A second macOS run with a real OpenVPN
+A follow-up on 2026-12-06 (section 4a, end of section 3) confirmed this with real OpenVPN
+in TLS mode and server-pushed host routes: C1 beats the pushed route on Linux unless
+`rp_filter` is strict, and B beats it on macOS. On Linux the binding bypasses a
+route-based kill switch and a firewall kill switch that allows the LAN. **A strict
+firewall kill switch** (output dropped except through the tunnel) **still blocks it**.
+
+The measurements in sections 3 to 5 were taken on 2026-11-27, except where marked. A first
+macOS run used a blackhole route as the VPN stand-in and concluded that B fails on macOS. A second macOS run with a real OpenVPN
 client contradicted that conclusion; this document reflects the second run and keeps the
 first as a labelled, unrepresentative measurement (section 3).
 
@@ -183,10 +189,25 @@ reachable; the unit was in network standby (powered down but still answering on 
 network; see "Live test receiver" in `CLAUDE.md`). **A spike or test must confirm that the
 baseline connects before it changes any route.**
 
+### Follow-up 2026-12-06: TLS mode with a pushed route
+
+An OpenVPN server and client pair in TLS mode ran on the same Mac. The server pushed
+`route 10.2.0.32 255.255.255.255` (gateway form), and the client installed it into a
+`utun` device. The check used `nc -z` against the receiver's eISCP port instead of a
+Node script:
+
+| Variant | Result |
+|---|---|
+| A, unbound `nc -z` | failed, exit 1 |
+| B, `nc -z -s <address of en0>` | connected |
+
+So Mechanism B holds on macOS against a route that a TLS server pushes, not only against
+the static-key routes above. Only TCP was checked, and only the gateway form.
+
 ### Limits of the macOS run
 
-- Real OpenVPN process and real `utun` device, but static-key mode only: no TLS mode and no
-  routes pushed by a server.
+- Real OpenVPN process and real `utun` device. Static-key mode for every table above; TLS
+  mode with a pushed route only for the TCP check in the follow-up.
 - Host routes (`/32`) only. Not tested: `redirect-gateway` (OpenVPN replacing the default
   route) and a VPN route with the same prefix as the connected LAN subnet.
 - One macOS version (26.6.2).
@@ -241,9 +262,9 @@ A held bound connection survived when the `tun0` host route was replaced by a bl
 route. The review run further found that **new** bound connections also succeed while the
 route is `blackhole`, `unreachable` or `prohibit`. So Mechanism C also bypasses a
 route-based VPN kill switch (a VPN feature that blocks all traffic outside the tunnel).
-**A kill switch implemented in the firewall was not tested**; the VM had no `nft` or
-`iptables`. The settings UI must tell users that enabling the binding can bypass their
-kill switch.
+The VM of this run had no `nft` or `iptables`; the firewall kill switch was measured on
+2026-12-06 (section 4a). It is not bypassed when it is strict. The settings UI must tell
+users which kill switches the binding bypasses.
 
 ### UDP
 
@@ -287,11 +308,103 @@ timeout.
 - Unprivileged `SO_BINDTODEVICE` needs Linux 5.7 or newer; older kernels need
   `CAP_NET_RAW`. Not tested on an older kernel.
 - IPv4 only, one arm64 kernel, emulated VPN only (dummy interface, no real OpenVPN or
-  WireGuard).
+  WireGuard). Section 4a adds a real OpenVPN.
 - Linux is not a supported platform today: the `OS` list in
   `de.schwetschke.sd.eiscp-avr-remote.sdPlugin/manifest.json` names macOS and Windows. The
   plan is Linux through OpenDeck, an open-source application that runs Stream Deck plugins
-  on Linux. Whether OpenDeck needs a Linux entry in that manifest was not investigated.
+  on Linux. Whether OpenDeck needs a Linux entry in that manifest was not investigated in
+  this run; `CLAUDE.md` ("Linux under OpenDeck") has the later answer.
+
+---
+
+## 4a. Linux follow-up, 2026-12-06: firewall kill switch and real OpenVPN
+
+Setup: the same kind of VM as section 4 (Debian bookworm in OrbStack, arm64, kernel
+7.2.12-orbstack, Node 24.22.3), with the shipped koffi from `native/koffi/index.cjs`,
+OpenVPN 2.6 and nftables from apt (the exact OpenVPN version was not recorded). Named
+network namespaces `host`, `lan` and `vpnsrv`. The stand-in receiver is a Node TCP
+listener on `10.77.0.32:60128` that sends `HELLO <side> peer=<source ip>`, so the reply
+tells the LAN side from the tunnel side. No real LAN host was contacted.
+
+Variants as in section 4: A plain `net.connect`; B `localAddress: 10.77.0.2` (the `lan0`
+address); C `SO_BINDTODEVICE` "lan0", then `new net.Socket({ fd }).connect()` (C1 above).
+Timeout 4 s. Every run passed the rule that A must not reach the LAN.
+
+### Firewall kill switch (nftables)
+
+Topology as in section 4: `lan0` with `10.77.0.2/24`, dummy `tun0` with `10.8.0.2/24`, and
+the route `10.77.0.32/32 dev tun0`. `rp_filter` was 0 on `all`, `lan0` and `tun0`.
+
+| Rule set | A | B | C | Evidence |
+|---|---|---|---|---|
+| 0: no firewall | timeout | timeout | connected, 8 ms, `HELLO LAN peer=10.77.0.2` | A and B go into the dummy `tun0`, which answers nothing |
+| (i) strict: output `policy drop`; accept only `oifname lo`, `oifname tun0` and the VPN server `203.0.113.1` | timeout | timeout | **timeout** | `tun0` accept counter 9 packets (the SYNs of A and B); explicit `drop` counter 5 packets (C); `lan0` tx grew by 1 packet only, so no SYN left `lan0` |
+| (ii) "allow LAN": as (i) plus `ip daddr 10.77.0.0/24 accept` | timeout | timeout | **connected**, 10 ms | LAN accept counter 5 packets (C); the drop counter rose by 1 packet, not attributed |
+| (iii) route-based: `10.77.0.32/32` replaced by `blackhole` | `EINVAL` | `EINVAL` | **connected**, 5 ms | `ip route get` itself answers `Invalid argument` for the blackhole route |
+
+C's packets leave through `lan0`, so a rule set that drops output on `lan0` drops them.
+**The binding bypasses a route-based kill switch and a firewall kill switch that allows
+the LAN, but not a strict firewall kill switch.** The strict case fails as a silent drop:
+the connect times out, and the user sees an unreachable receiver, not a policy message.
+
+### Real OpenVPN in TLS mode with pushed routes
+
+A throwaway CA and EC certificates made with `openssl`, `dh none`, UDP, `topology subnet`.
+The server runs in `vpnsrv` (`192.168.50.1`, tunnel `10.9.0.1`), the client in `host`
+(`192.168.50.2`, tunnel `10.9.0.2`). The address `10.77.0.32` exists on the LAN side
+(banner `LAN`) and in `vpnsrv` (banner `TUNNEL`). The client reached "Initialization
+Sequence Completed" in every run. In the `def1` run it logged `route add command failed`
+once; this was not analysed, and the `0/1` and `128/1` routes were installed.
+
+`ip route get 10.77.0.32` in `host`:
+
+| Run | Before the VPN | After the VPN |
+|---|---|---|
+| push32: pushed `route 10.77.0.32 255.255.255.255` | `dev lan0 src 10.77.0.2` | `via 10.9.0.1 dev tun0 src 10.9.0.2` |
+| def1: pushed `redirect-gateway def1` | `dev lan0` | `dev lan0 src 10.77.0.2`, unchanged: the connected `/24` beats the pushed `0/1` and `128/1` |
+| def1+32: both | `dev lan0` | `via 10.9.0.1 dev tun0` |
+
+Results. `rp_filter` was set on `all`, `default`, `lan0`, `tun0` and `ph0` at once:
+
+| Run | `rp_filter` | A | B | C |
+|---|---|---|---|---|
+| push32 | 0 | TUNNEL, source `10.9.0.2` | timeout | LAN, source `10.77.0.2` |
+| push32 | 1 (strict) | TUNNEL | timeout | **timeout** |
+| push32 | 2 (loose) | TUNNEL | timeout | LAN |
+| def1 | 0, 1 and 2 | LAN | LAN | LAN |
+| def1+32 | 0 | TUNNEL | timeout | LAN |
+| def1+32 | 1 (strict) | TUNNEL | timeout | **timeout** |
+| def1+32 | 2 (loose) | TUNNEL | timeout | LAN |
+
+Every cell is the same for root and for uid 501 with all capabilities dropped (`CapEff`,
+`CapPrm` and `CapBnd` all zero).
+
+- B fails against a pushed host route, as against the dummy route in section 4. B reaches
+  the LAN only when no more specific route exists (def1 alone), and then A does too.
+- C beats the pushed route unless `rp_filter` is strict. The reply comes from
+  `10.77.0.32` on `lan0` while the reverse route points to `tun0`. This confirms the
+  `rp_filter` precondition of section 4 with a real VPN. The drop counter was not read,
+  so "dropped by `rp_filter`" is inferred from switching this one setting between 0, 1
+  and 2.
+- `redirect-gateway def1` alone does not affect a receiver inside the connected LAN
+  subnet. A receiver outside the LAN subnet was not tested.
+
+### Kernels older than 5.7: still not measured
+
+OrbStack VMs and containers share one fixed kernel (7.2.12), so an older kernel was not
+available. On 7.2.12, root and uid 501 without capabilities gave the same result in every
+run, which is consistent with unprivileged `SO_BINDTODEVICE` from 5.7 on. The
+`CAP_NET_RAW` requirement on older kernels stays unmeasured.
+
+### Limits of the follow-up
+
+- A stand-in listener only: no real receiver, no real LAN. IPv4, TCP, arm64, one kernel.
+- nftables only: no iptables, firewalld or ufw, no kill switch keyed on a fwmark or a
+  cgroup, no `oifname "lan0"` accept rule, no input-chain rules, no IPv6 rules.
+- OpenVPN only (UDP, `topology subnet`): no WireGuard, no VPN route with the same prefix
+  as the LAN, no receiver outside the LAN subnet, no `route-nopull`.
+- The tunnel is real OpenVPN, but over a virtual Ethernet pair on one host kernel.
+- UDP (`dgram`) and the HTTP agent path were not tested.
 
 ---
 
@@ -357,7 +470,8 @@ Linux preconditions:
 - the interface is the one whose connected IPv4 subnet contains the receiver address;
 - the effective `rp_filter` of that interface is not 1 (read `/proc`, report it);
 - the binding applies only when the user enabled it, because it also bypasses route-based
-  kill switches.
+  kill switches and firewall kill switches that allow the LAN (a strict firewall kill
+  switch still blocks it, section 4a).
 
 Consequences for the implementation:
 
@@ -399,16 +513,20 @@ Further rules:
 Not measured:
 
 - HTTP over a bound socket on macOS (expected to behave like TCP, see section 3)
-- real OpenVPN with TLS, pushed routes and `redirect-gateway`; a real VPN on Linux and
-  Windows
+- `redirect-gateway` on macOS; a receiver outside the LAN subnet under `redirect-gateway`
+  on Linux; a real VPN on Windows; WireGuard
 - a VPN route with the same prefix as the connected LAN subnet
 - macOS versions other than 26.6.2
 - the kernel mechanism behind B's different results on macOS (section 3, hypothesis)
-- a firewall-based kill switch
-- Linux kernels older than 5.7
+- firewall kill switches other than the nftables output rules of section 4a
+- Linux kernels older than 5.7: OrbStack shares one fixed kernel (7.2.12)
 - IPv6
-- OpenDeck specifics, including whether it needs a manifest entry
 - a `dgram` route to the file descriptor that avoids DEP0112
+
+Measured since the first version of this list, on 2026-12-06: real OpenVPN with TLS and
+pushed routes on Linux (section 4a) and on macOS (TCP only, section 3), `redirect-gateway
+def1` on Linux (section 4a), a firewall kill switch on Linux (section 4a), and OpenDeck
+(see "Linux under OpenDeck" in `CLAUDE.md`).
 
 ## 8. Reproduction
 

@@ -163,15 +163,33 @@ deliberate trade-off):
 Each PI also carries a Content Security Policy:
 
 ```
-default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
+default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
 img-src 'self' data:; font-src 'self'; connect-src ws://127.0.0.1:* ws://localhost:*
 ```
 
-`script-src 'self'` is what blocks a remote bundle from being loaded at all.
-Verified against a `file://` origin (PIs are loaded as `file://` documents):
-local scripts run, inline scripts are refused. Because inline script is refused,
-each PI's init block lives in `ui/init/<pi-name>.js` rather than inline — keep it
-that way. `style-src` needs `'unsafe-inline'` because Lit falls back to injecting
+`script-src` names no host and no scheme, so a remote bundle still cannot be loaded at
+all. It no longer refuses inline script, though. Until 2026-12-06 it was
+`script-src 'self'`, and a check against a `file://` origin (PIs are loaded as `file://`
+documents) showed local scripts running and inline scripts refused.
+
+**Why `'unsafe-inline'`.** OpenDeck, the open-source host that runs the plugin on Linux,
+appends an inline `<script>` shim to every PI page it serves; the shim is what connects
+the PI to OpenDeck. Measured on 2026-12-06 with OpenDeck 2.14.3: under `script-src 'self'`
+the PI never opened its WebSocket, and with `'unsafe-inline'` added it registered at once.
+A hash or nonce would allow only that shim. But the shim's text is OpenDeck's and can
+change with any release, so the user decided on 2026-12-06 to allow inline script on all
+PI pages.
+
+**What that costs.** The CSP no longer stops script that an attacker manages to inject
+into a PI page. The remaining defence is how the PIs render: every string that came off
+the network goes into the DOM through text APIs (`textContent`, `createElement`), and
+`innerHTML` builds only static markup from the page's own code (see "Property Inspector
+(PI) notes" in `CLAUDE.md`). Keep it that way: with this policy, one `innerHTML` that
+carries receiver text can run script in the PI.
+
+Each PI's init block still lives in `ui/init/<pi-name>.js` rather than inline. There is
+no reason to undo that, and it keeps the pages working if the strict policy is ever
+restored. `style-src` needs `'unsafe-inline'` because Lit falls back to injecting
 a `<style>` element when constructable stylesheets are unavailable, and
 `connect-src` must permit the loopback WebSocket the PI uses to talk to Stream
 Deck.
