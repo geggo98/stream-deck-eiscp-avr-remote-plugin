@@ -250,7 +250,7 @@ Post-remediation: `npm run scan:vulns` reports no issues.
 
 ## Pinned dependency overrides
 
-### `brace-expansion` → `^5.0.8`
+### `brace-expansion` → `^5.0.12`
 
 Pulled in transitively by `minimatch` (dev-only), which requires `^2.0.1`.
 
@@ -260,6 +260,14 @@ Pulled in transitively by `minimatch` (dev-only), which requires `^2.0.1`.
   — fixed only in 5.0.8, i.e. past `minimatch`'s range, so an override is the only
   way to clear it without waiting for `minimatch` to move.
 
+The override was `^5.0.8` until 2026-12-06. On that day osv-scanner reported three
+newer advisories against the resolved 5.0.9:
+[GHSA-6j4f-fj2g-mc7p](https://github.com/advisories/GHSA-6j4f-fj2g-mc7p) (fixed in
+5.0.10), [GHSA-q2hr-2g5m-vwhr](https://github.com/advisories/GHSA-q2hr-2g5m-vwhr)
+(fixed in 5.0.12) and
+[GHSA-qhr7-859c-m2p7](https://github.com/advisories/GHSA-qhr7-859c-m2p7) (fixed in
+5.0.11). The override therefore moved to `^5.0.12`.
+
 `brace-expansion` is a small, stable glob-brace utility and the consumer is
 dev-only tooling. Verified after the override: `npm run typecheck`, `npm test`,
 `npm run build`, `npm run validate` and `npm run pack` all pass, and
@@ -268,3 +276,34 @@ its range.
 
 Add further entries the same way: the advisory ID, why the parent's range does not
 cover it, and what was verified.
+
+## Accepted advisories
+
+An advisory that cannot be fixed now and does not reach the plugin is accepted in
+`osv-scanner.toml` at the repository root, so `npm run scan:vulns` stays a usable gate.
+Each entry there carries the advisory ID, a reason and an expiry date (`ignoreUntil`).
+After that date osv-scanner reports the advisory again, and someone has to check the
+reason anew.
+
+### `zod` 3.25.76 — GHSA-mrhx-c7xc-m3w5, accepted until 2027-03-06
+
+[GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) (8.2): a zod
+array schema without a length limit exhausts memory when it validates a huge array.
+`zod` 3.25.76 comes in transitively: `@elgato/streamdeck` 2.1.0 depends on
+`@elgato/utils`, which depends on `zod`.
+
+- **Why it is accepted.** The plugin never validates data with zod. From
+  `@elgato/utils` it imports only the type `JsonValue`, and zod appears there only in
+  the option-list schemas of `lists/option.js`, which the plugin does not call. No
+  receiver or network data goes through zod.
+- **Why it is not fixed.** The fix is in zod 4, which `@elgato/utils` 0.7.1
+  (SDK 3.x) uses. That is a major SDK upgrade.
+- **Checked** on 2026-12-06 with a grep of `src/` for imports of `zod` and
+  `@elgato/utils`.
+- **Limit.** The reasoning holds only for the current use. Check it again if the plugin
+  starts to call any option-list helper of `@elgato/utils`, and when the SDK is
+  upgraded.
+
+**To accept another advisory**, add an `[[IgnoredVulns]]` entry with `id`, `reason` and
+`ignoreUntil` to `osv-scanner.toml`. Then add a subsection here with the same ID and
+expiry, the reason, what was checked and when, and when the reason stops holding.
