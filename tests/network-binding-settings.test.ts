@@ -21,6 +21,7 @@ import {
 	handleNetworkBindingPayload,
 	networkBindingSettings,
 	notifyBindingSettingsLoaded,
+	reportSettingsLoadFailure,
 	persistNativeDisabled,
 	markNativeDisabledInMemory,
 	reenableNativeBinding,
@@ -33,7 +34,7 @@ import {
 import { ConnectionManager } from "../src/adapter/eiscp/connection-manager.ts";
 import { defaultBindingSettings, type NetworkBindingSettings } from "../src/adapter/net/binding-settings.ts";
 import type { InterfaceTable } from "../src/adapter/net/resolve.ts";
-import type { BindStatus } from "../src/adapter/net/status.ts";
+import { getBindStatus, resetBindStatus, type BindStatus } from "../src/adapter/net/status.ts";
 
 const persisted: GlobalSettings[] = [];
 
@@ -411,5 +412,18 @@ describe("settings that arrive after the first connections", () => {
 		const plugin = readFileSync(new URL("../src/plugin.ts", import.meta.url), "utf8");
 		const load = plugin.slice(plugin.indexOf("getGlobalSettings<GlobalSettings>()"));
 		assert.match(load, /markGlobalSettingsLoaded\(\)[\s\S]*notifyBindingSettingsLoaded\(gs\)/);
+	});
+});
+
+// Source: the user's decision of 2026-12-06 ("versuche immer eine Verbindung herzustellen,
+// warne wenn's nicht geht"). Coverage contribution: reportSettingsLoadFailure.
+describe("reportSettingsLoadFailure", () => {
+	it("leaves connections on system routing and surfaces a warning in the status", () => {
+		resetBindStatus();
+		reportSettingsLoadFailure();
+		const st = getBindStatus();
+		assert.equal(st.mode, "system");
+		assert.match(st.lastWarning ?? "", /settings could not be loaded/);
+		resetBindStatus();
 	});
 });

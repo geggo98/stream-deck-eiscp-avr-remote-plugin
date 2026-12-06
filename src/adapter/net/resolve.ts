@@ -40,10 +40,15 @@ export function mechanismFor(platform: string): BindMechanism {
 	return platform === "linux" ? "native-device" : "local-address";
 }
 
+/**
+ * @param skip - interfaces the kernel refused a moment after the OS listed them
+ *   (`ENODEV`); `priority` mode moves on to the next entry, `pinned` has none to try.
+ */
 export function resolveBinding(
 	settings: NetworkBindingSettings,
 	table: InterfaceTable,
 	platform: string,
+	skip: ReadonlySet<string> = new Set(),
 ): BindingResolution {
 	if (settings.mode === "system") return { kind: "system" };
 	const mechanism = mechanismFor(platform);
@@ -61,6 +66,7 @@ export function resolveBinding(
 	}
 
 	for (const name of settings.interfaces) {
+		if (skip.has(name)) continue;
 		const address = availableAddress(table, name);
 		if (address !== undefined) return { kind: "bound", name, address, mechanism };
 	}

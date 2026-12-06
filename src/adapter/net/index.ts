@@ -15,6 +15,7 @@ import net from "node:net";
 import { networkInterfaces } from "node:os";
 import { defaultBindingSettings, type NetworkBindingSettings } from "./binding-settings.ts";
 import { createDeviceBoundSocket, type DeviceSocketResult } from "./native-linux.ts";
+import { rpFilterWarning } from "./linux-checks.ts";
 import { resolveBinding, type InterfaceTable, type BindMechanism } from "./resolve.ts";
 import { getBindStatus, reportBindStatus } from "./status.ts";
 
@@ -46,6 +47,8 @@ export interface MakeBoundSocketOptions {
 	 * socket (it would leak a file descriptor) and report `localAddress`.
 	 */
 	udp?: boolean;
+	/** Reads one `rp_filter` sysctl value (`undefined` when absent); tests inject it. */
+	readRpFilter?: (scope: string) => number | undefined;
 }
 
 /**
@@ -101,78 +104,90 @@ export function makeBoundSocket(_targetHost: string, options: MakeBoundSocketOpt
 			return { kind: "system" };
 		}
 		const platform = options.platform ?? process.platform;
-		const resolution = resolveBinding(settings, options.interfaces ?? networkInterfaces(), platform);
+		const table = options.interfaces ?? networkInterfaces();
+		// Interfaces the kernel refused after the OS listed them; `priority` then tries the next one.
+		const refused = new Set<string>();
+		// Each pass refuses one more listed interface, so the list's length bounds the loop even if a bug stopped `refused` from being honoured.
+		for (let attempt = 0; attempt <= settings.interfaces.length; attempt++) {
+			const resolution = resolveBinding(settings, table, platform, refused);
 
-		switch (resolution.kind) {
-			case "system":
-				return { kind: "system" };
-			case "unavailable":
-				reportBindStatus({ mode: settings.mode, native: "not-needed", warning: resolution.reason });
-				return { kind: "failed", error: new BindingUnavailableError(`Network interface binding: ${resolution.reason}`) };
-			case "fallback":
+			switch (resolution.kind) {
+				case "system":
+					return { kind: "system" };
+				case "unavailable":
+					reportBindStatus({ mode: settings.mode, native: "not-needed", warning: resolution.reason });
+					return { kind: "failed", error: new BindingUnavailableError(`Network interface binding: ${resolution.reason}`) };
+				case "fallback":
+					reportBindStatus({
+						mode: settings.mode,
+						native: "not-needed",
+						warning: `${resolution.reason}; using system routing`,
+					});
+					return { kind: "system" };
+				case "bound":
+					break;
+			}
+
+			const active = { name: resolution.name, address: resolution.address, mechanism: resolution.mechanism };
+			if (resolution.mechanism === "local-address") {
+				reportBindStatus({ mode: settings.mode, active, native: "not-needed" });
+				return { kind: "bound", name: resolution.name, mechanism: "local-address", address: resolution.address, localAddress: resolution.address };
+			}
+
+			if (options.udp) {
+				reportBindStatus({ mode: settings.mode, active, native: "not-needed" });
+				return {
+					kind: "bound",
+					name: resolution.name,
+					mechanism: resolution.mechanism,
+					address: resolution.address,
+					localAddress: resolution.address,
+				};
+			}
+
+			// Native path (Linux).
+			if (settings.nativeDisabled) {
 				reportBindStatus({
 					mode: settings.mode,
-					native: "not-needed",
-					warning: `${resolution.reason}; using system routing`,
+					native: "disabled",
+					warning: `native interface binding is disabled (${settings.nativeDisabled.reason}); using system routing`,
 				});
 				return { kind: "system" };
-			case "bound":
-				break;
-		}
-
-		const active = { name: resolution.name, address: resolution.address, mechanism: resolution.mechanism };
-		if (resolution.mechanism === "local-address") {
-			reportBindStatus({ mode: settings.mode, active, native: "not-needed" });
-			return { kind: "bound", name: resolution.name, mechanism: "local-address", address: resolution.address, localAddress: resolution.address };
-		}
-
-		if (options.udp) {
-			reportBindStatus({ mode: settings.mode, active, native: "not-needed" });
-			return {
-				kind: "bound",
-				name: resolution.name,
-				mechanism: resolution.mechanism,
-				address: resolution.address,
-				localAddress: resolution.address,
-			};
-		}
-
-		// Native path (Linux).
-		if (settings.nativeDisabled) {
-			reportBindStatus({
-				mode: settings.mode,
-				native: "disabled",
-				warning: `native interface binding is disabled (${settings.nativeDisabled.reason}); using system routing`,
-			});
-			return { kind: "system" };
-		}
-		const native = (options.createNative ?? createDeviceBoundSocket)(resolution.name);
-		if (native.ok) {
-			try {
-				const socket = (options.socketFromFd ?? ((fd: number) => new net.Socket({ fd })))(native.fd);
-				reportBindStatus({ mode: settings.mode, active, native: "ok" });
-				return { kind: "bound", name: resolution.name, mechanism: "native-device", address: resolution.address, socket };
-			} catch (error) {
-				// The fd is ours until a Socket owns it; Node does not close one it failed to adopt.
+			}
+			const native = (options.createNative ?? createDeviceBoundSocket)(resolution.name);
+			if (native.ok) {
 				try {
-					closeSync(native.fd);
-				} catch {
-					/* already closed */
+					const socket = (options.socketFromFd ?? ((fd: number) => new net.Socket({ fd })))(native.fd);
+					reportBindStatus({ mode: settings.mode, active, native: "ok", warning: rpFilterWarning(resolution.name, options.readRpFilter) });
+					return { kind: "bound", name: resolution.name, mechanism: "native-device", address: resolution.address, socket };
+				} catch (error) {
+					// The fd is ours until a Socket owns it; Node does not close one it failed to adopt.
+					try {
+						closeSync(native.fd);
+					} catch {
+						/* already closed */
+					}
+					return systemBecauseMechanismFailed(settings, `cannot adopt the socket: ${(error as Error).message}`);
 				}
-				return systemBecauseMechanismFailed(settings, `cannot adopt the socket: ${(error as Error).message}`);
 			}
-		}
-		if (native.kind === "no-such-device") {
-			// Listed by the OS a moment ago, refused by the kernel now: a missing interface, so mode rules apply.
-			const reason = `interface "${resolution.name}" is not available (${native.detail})`;
-			if (settings.mode === "pinned" || settings.onNoneAvailable === "error") {
-				reportBindStatus({ mode: settings.mode, native: "ok", warning: reason });
-				return { kind: "failed", error: new BindingUnavailableError(`Network interface binding: ${reason}`) };
+			if (native.kind === "no-such-device") {
+				// Listed by the OS a moment ago, refused by the kernel now: a missing interface, so mode rules apply.
+				if (settings.mode === "priority") {
+					// The list is ordered for exactly this: the next entry is the next-best choice.
+					refused.add(resolution.name);
+					continue;
+				}
+				const reason = `interface "${resolution.name}" is not available (${native.detail})`;
+				if (settings.mode === "pinned" || settings.onNoneAvailable === "error") {
+					reportBindStatus({ mode: settings.mode, native: "ok", warning: reason });
+					return { kind: "failed", error: new BindingUnavailableError(`Network interface binding: ${reason}`) };
+				}
+				reportBindStatus({ mode: settings.mode, native: "ok", warning: `${reason}; using system routing` });
+				return { kind: "system" };
 			}
-			reportBindStatus({ mode: settings.mode, native: "ok", warning: `${reason}; using system routing` });
-			return { kind: "system" };
+			return systemBecauseMechanismFailed(settings, native.detail);
 		}
-		return systemBecauseMechanismFailed(settings, native.detail);
+		return systemBecauseMechanismFailed(settings, "no interface could be bound");
 	} catch (error) {
 		// Last net: the binding must never take the plugin down.
 		try {

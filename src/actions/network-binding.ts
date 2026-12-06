@@ -30,7 +30,7 @@ import {
 	type CandidateInterface,
 	type InterfaceTable,
 } from "../adapter/net/resolve.ts";
-import type { BindStatus } from "../adapter/net/status.ts";
+import { reportBindStatus, type BindStatus } from "../adapter/net/status.ts";
 import type { CrashMarker } from "../adapter/net/native-guard.ts";
 import { getCachedGlobalSettings, setCachedGlobalSettings, updateGlobalSettings, type GlobalSettings } from "./eiscp-base.ts";
 
@@ -91,6 +91,21 @@ export function notifyBindingSettingsLoaded(gs: GlobalSettings): boolean {
 	if (networkBindingSettings(gs).mode === "system") return false;
 	notifyChanged();
 	return true;
+}
+
+/**
+ * The stored settings could not be read, so the chosen interface is unknown and every
+ * connection uses system routing. Decision of the user (2026-12-06): keep trying to
+ * connect, and say so loudly, rather than block every connection until a load that may
+ * never succeed. The warning reaches the log (once) and the Advanced panel's status.
+ */
+export function reportSettingsLoadFailure(): void {
+	reportBindStatus({
+		mode: "system",
+		native: "not-needed",
+		warning:
+			"the stored settings could not be loaded, so a chosen network interface is not applied; using system routing",
+	});
 }
 
 function same(a: NetworkBindingSettings, b: NetworkBindingSettings): boolean {

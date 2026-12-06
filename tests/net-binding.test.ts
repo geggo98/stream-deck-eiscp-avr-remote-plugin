@@ -287,6 +287,60 @@ describe("makeBoundSocket", () => {
 		assert.deepEqual(makeBoundSocket("h", { ...LINUX, createNative: gone }), { kind: "system" });
 	});
 
+	// Source of the expected values: the user's rule of 2026-11-27 "wenn nur priorisiert,
+	// nimm das beste verfügbare" plus `onNoneAvailable` deciding when none is left.
+	// Coverage contribution: the ENODEV branch of the priority loop in makeBoundSocket.
+	it("priority: an interface the kernel refuses (ENODEV) is skipped and the next listed one is tried", () => {
+		const table: InterfaceTable = { eth0: [v4("10.2.0.5")], wlan0: [v4("10.2.0.6")] };
+		const tried: string[] = [];
+		const createNative = (name: string) => {
+			tried.push(name);
+			return name === "eth0" ? ({ ok: false, kind: "no-such-device", detail: "gone" } as const) : ({ ok: true, fd: 99 } as const);
+		};
+		use(settings({ mode: "priority", interfaces: ["eth0", "wlan0"], onNoneAvailable: "error" }));
+		const r = makeBoundSocket("h", { interfaces: table, platform: "linux", createNative, socketFromFd: () => ({}) as never, readRpFilter: () => 0 });
+		assert.deepEqual(tried, ["eth0", "wlan0"]);
+		assert.equal(r.kind === "bound" && r.name, "wlan0");
+	});
+
+	it("priority: when every listed interface is refused, onNoneAvailable decides", () => {
+		const table: InterfaceTable = { eth0: [v4("10.2.0.5")], wlan0: [v4("10.2.0.6")] };
+		const gone = () => ({ ok: false, kind: "no-such-device", detail: "gone" }) as const;
+		const opts = { interfaces: table, platform: "linux", createNative: gone, readRpFilter: () => 0 };
+		use(settings({ mode: "priority", interfaces: ["eth0", "wlan0"], onNoneAvailable: "error" }));
+		assert.equal(makeBoundSocket("h", opts).kind, "failed");
+		use(settings({ mode: "priority", interfaces: ["eth0", "wlan0"], onNoneAvailable: "system" }));
+		assert.deepEqual(makeBoundSocket("h", opts), { kind: "system" });
+	});
+
+	it("pinned: ENODEV never moves on to another interface", () => {
+		const table: InterfaceTable = { eth0: [v4("10.2.0.5")], wlan0: [v4("10.2.0.6")] };
+		const tried: string[] = [];
+		use(settings({ mode: "pinned", interfaces: ["eth0"] }));
+		const r = makeBoundSocket("h", {
+			interfaces: table,
+			platform: "linux",
+			createNative: (n) => (tried.push(n), { ok: false, kind: "no-such-device", detail: "gone" } as const),
+		});
+		assert.equal(r.kind, "failed");
+		assert.deepEqual(tried, ["eth0"]);
+	});
+
+	// Source: docs/interface-binding-spike-2026-11.md (strict rp_filter drops the SYN-ACK).
+	it("a bound Linux socket under strict rp_filter reports a warning but still binds", () => {
+		use(settings({ mode: "pinned", interfaces: ["en0"] }));
+		const r = makeBoundSocket("h", { ...LINUX, createNative: () => ({ ok: true, fd: 99 }), socketFromFd: () => ({}) as never, readRpFilter: () => 1 });
+		assert.equal(r.kind, "bound");
+		assert.match(getBindStatus().lastWarning ?? "", /rp_filter/);
+		assert.equal(getBindStatus().native, "ok");
+	});
+
+	it("loose rp_filter leaves the status without a warning", () => {
+		use(settings({ mode: "pinned", interfaces: ["en0"] }));
+		makeBoundSocket("h", { ...LINUX, createNative: () => ({ ok: true, fd: 99 }), socketFromFd: () => ({}) as never, readRpFilter: () => 2 });
+		assert.equal(getBindStatus().lastWarning, undefined);
+	});
+
 	it("nativeDisabled: system routing, native never called, status disabled", () => {
 		use(settings({ mode: "pinned", interfaces: ["en0"], nativeDisabled: { at: "t", reason: "crashed in setsockopt()" } }));
 		const r = makeBoundSocket("h", { ...LINUX, createNative: () => { throw new Error("native called"); } });

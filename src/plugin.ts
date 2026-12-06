@@ -31,6 +31,7 @@ import {
 	networkBindingSettings,
 	persistNativeDisabled,
 	recoverFromNativeCrash,
+	reportSettingsLoadFailure,
 	setNetworkBindingChangeHandler,
 } from "./actions/network-binding";
 import { setBindingSettingsProvider } from "./adapter/net/index";
@@ -160,6 +161,7 @@ streamDeck.settings
 	})
 	.catch((err) => {
 		streamDeck.logger.error(`Failed to load global settings: ${err}`);
+		if (!areGlobalSettingsLoaded()) reportSettingsLoadFailure();
 		// Keep a leftover marker: without the settings the flag cannot be persisted.
 		return recoverNativeCrash(false);
 	});
