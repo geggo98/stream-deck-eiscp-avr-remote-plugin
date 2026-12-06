@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.5.0](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/compare/v1.4.0...v1.5.0) (2026-12-06)
+
+
+### Features
+
+* **net:** bind receiver connections to a chosen network interface ([425543b](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/425543bffc2113ab604da6bc6df8f0887fc90adc))
+* **net:** try the next priority interface, warn on rp_filter and on a failed settings load ([f9030aa](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/f9030aad0401889b88835c6abe3c35dea8a971f8))
+* **ui:** add an Advanced section for the network interface binding ([8458da8](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/8458da8354fec14cc32793f6bbd2ea83950b64fb))
+* **ui:** allow inline script for OpenDeck and retry the device list ([c87808f](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/c87808ffe1cfb631ee11e4e6a98ca925843f86a0))
+
+
+### Bug Fixes
+
+* **test:** make name-store and discovery SDK-free ([eee5529](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/eee55295cd9f0ac470d406eb554340598a658318))
+
+
+### Documentation
+
+* **net:** correct the macOS spike result with a real OpenVPN route ([0908fb8](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/0908fb827496c68a0267a20e647c14af80db31de))
+* **net:** document the interface binding and the flaky full suite ([b422457](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/b422457b1f31ddb1f49282425bb13310559fc28e))
+* **net:** record the interface-binding spike for VPN route bypass ([290a7d0](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/290a7d0379fbc4010c85b231b0970086d87bb1a5))
+* record the Linux, OpenDeck and macOS TLS measurements ([f61687c](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/f61687ca4660237768a107e9d1c1593a72235ac3))
+* **security:** point the dependency scan section at the accepted advisories ([b21c5a9](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/b21c5a95fe108d63450cd6309a66503fcbd879a8))
+
+
+### Build System
+
+* **deps:** accept the zod advisory until the SDK 3 upgrade ([8a775f8](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/8a775f898f760639b76df3ad3cb2daa8198ad39c))
+* **deps:** update brace-expansion, fast-uri, serialize-javascript, ws, terser and @elgato/cli ([c535ecb](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/c535ecbe832956995689393f46e0ef8abfcba13c))
+* **devenv:** update devenv modules to match CLI 2.4 ([9a09c66](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/9a09c664591c36bdc704108ad17514c21a3783ae))
+* **koffi:** ship koffi as files next to the bundle, never inside it ([7d8d8d8](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/7d8d8d8f8d6065c4a6f80afa24fd125b0ecdd8ba))
+
 ## [1.4.0](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/compare/v1.3.0...v1.4.0) (2026-08-09)
 
 
