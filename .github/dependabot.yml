@@ -59,7 +59,7 @@ updates:
       # green throughout this whole outage, so it proves nothing here.
       #
       # Known cost of this rule: it pins us to a closed line (6.0.3 is the last 6.x)
-      # and would swallow a future TypeScript 8 too. See "Toolchain pins" in CLAUDE.md.
+      # and would swallow a future TypeScript 8 too. See "Toolchain pins" in docs/agent/important-notes.md.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
     # One combined PR per run instead of one per package. Security updates are

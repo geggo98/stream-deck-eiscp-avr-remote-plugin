@@ -5,11 +5,11 @@
  * parallel test processes race on the rename (`ENOENT … rename
  * logs/stream_deck_pioneer.0.log`). `name-store.ts` and `discovery.ts` imported it
  * only for a logger and one PI sender; the full suite failed in about 4 of 14 runs
- * until both were made SDK-free (CLAUDE.md, "Adapter layer must not import
+ * until both were made SDK-free (CLAUDE.md and docs/agent/important-notes.md, "Adapter layer must not import
  * `@elgato/streamdeck`"). The race is timing-dependent, so no behavioural test can
  * pin the fix; this one reads the import graph instead.
  *
- * Source of the expected value: the CLAUDE.md rule above, a requirement rather than
+ * Source of the expected value: the CLAUDE.md rule above (also in docs/agent/important-notes.md), a requirement rather than
  * the output of the code under test.
  * Coverage contribution: none (a structural guard).
  */
