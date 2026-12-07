@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.1](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/compare/v1.5.0...v1.5.1) (2026-12-07)
+
+
+### Documentation
+
+* split CLAUDE.md into topic files read on demand ([c8b1be5](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/c8b1be5c58c761fdea0d4e759592b6b3a245d5c2))
+
+
+### Build System
+
+* **deps:** upgrade @elgato/streamdeck to 3.0.7 ([03a5460](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/03a5460790806ee4dc78fe86a27568439d5a72d0))
+* **deps:** upgrade @elgato/streamdeck to 3.0.7, split CLAUDE.md ([b46a855](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/b46a8556bc17b797df159c1bcf6ea8977f4f52f3))
+
 ## [1.5.0](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/compare/v1.4.0...v1.5.0) (2026-12-06)
 
 
