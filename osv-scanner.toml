@@ -1,15 +1,3 @@
 # Accepted advisories for osv-scanner (the pre-push hook, `npm run scan` and the CI gate `npm run scan:vulns`).
 # Every entry needs a reason and an expiry date, so it comes back for review.
 
-# zod 3.25.76 is a transitive dependency of @elgato/utils, which @elgato/streamdeck 2.1.0
-# pulls in. The advisory is memory exhaustion when a zod array schema without a length
-# limit validates a huge array. The plugin never does that: it imports only the
-# `JsonValue` type from @elgato/utils, and zod appears there only in the schemas of the
-# SDK's option lists (`lists/option.js`), which this plugin does not call. No receiver
-# or network data is validated with zod. The fix is in zod 4, which @elgato/utils 0.7.1
-# (SDK 3.x) uses; moving there is a major SDK upgrade, tracked separately.
-# Checked 2026-12-06 (grep of src/ for zod and @elgato/utils imports).
-[[IgnoredVulns]]
-id = "GHSA-mrhx-c7xc-m3w5"
-ignoreUntil = 2027-03-06
-reason = "zod is only pulled in by @elgato/utils; the plugin never validates data with it. The fix needs the SDK 3 major upgrade."

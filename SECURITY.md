@@ -161,7 +161,7 @@ deliberate trade-off):
 3. Replace the file, update the version/size/SHA-256 above.
 4. Open one PI of every kind and confirm the **Device IP dropdown and the
    dynamic parameter selects still populate** — that is the regression that the
-   `sdpi-select` upgrade-order behaviour documented in CLAUDE.md causes.
+   `sdpi-select` upgrade-order behaviour documented in docs/agent/property-inspector.md causes.
 
 Each PI also carries a Content Security Policy:
 
@@ -187,7 +187,7 @@ PI pages.
 into a PI page. The remaining defence is how the PIs render: every string that came off
 the network goes into the DOM through text APIs (`textContent`, `createElement`), and
 `innerHTML` builds only static markup from the page's own code (see "Property Inspector
-(PI) notes" in `CLAUDE.md`). Keep it that way: with this policy, one `innerHTML` that
+(PI) notes" in `docs/agent/property-inspector.md`). Keep it that way: with this policy, one `innerHTML` that
 carries receiver text can run script in the PI.
 
 Each PI's init block still lives in `ui/init/<pi-name>.js` rather than inline. There is
@@ -289,24 +289,13 @@ Each entry there carries the advisory ID, a reason and an expiry date (`ignoreUn
 After that date osv-scanner reports the advisory again, and someone has to check the
 reason anew.
 
-### `zod` 3.25.76 — GHSA-mrhx-c7xc-m3w5, accepted until 2027-03-06
+Currently no advisory is accepted; `osv-scanner.toml` holds no entries.
 
-[GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) (8.2): a zod
-array schema without a length limit exhausts memory when it validates a huge array.
-`zod` 3.25.76 comes in transitively: `@elgato/streamdeck` 2.1.0 depends on
-`@elgato/utils`, which depends on `zod`.
-
-- **Why it is accepted.** The plugin never validates data with zod. From
-  `@elgato/utils` it imports only the type `JsonValue`, and zod appears there only in
-  the option-list schemas of `lists/option.js`, which the plugin does not call. No
-  receiver or network data goes through zod.
-- **Why it is not fixed.** The fix is in zod 4, which `@elgato/utils` 0.7.1
-  uses; that version comes with `@elgato/streamdeck` 3.x. That is a major SDK upgrade.
-- **Checked** on 2026-12-06 with a grep of `src/` for imports of `zod` and
-  `@elgato/utils`.
-- **Limit.** The reasoning holds only for the current use. Check it again if the plugin
-  starts to call any option-list helper of `@elgato/utils`, and when the SDK is
-  upgraded.
+The last one, GHSA-mrhx-c7xc-m3w5 (`zod` 3.25.76, memory exhaustion in an unbounded array
+schema), was accepted from 2026-12-06 because it came in through `@elgato/utils` of
+`@elgato/streamdeck` 2.1.0 and the plugin never validated data with zod. The upgrade to
+`@elgato/streamdeck` 3.0.7 on 2026-12-07 brought zod 4 and removed it: `npm audit` and
+`npm run scan:vulns` report no issues, and the bundle contains no zod code.
 
 **To accept another advisory**, add an `[[IgnoredVulns]]` entry with `id`, `reason` and
 `ignoreUntil` to `osv-scanner.toml`. Then add a subsection here with the same ID and
