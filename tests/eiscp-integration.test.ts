@@ -59,7 +59,7 @@ describe("eISCP integration tests", { skip: !ENABLE_TESTS }, () => {
 	 * Poll a query until the predicate holds (or time runs out) and return the
 	 * last value. The receiver's state events lag a set command by ~1.5 s, so
 	 * querying immediately after a send races and yields the OLD value (the
-	 * false-negative pattern CLAUDE.md warns about).
+	 * false-negative pattern docs/agent/live-pi-cdp-and-test-receiver.md warns about).
 	 */
 	async function eventually<T>(
 		query: () => Promise<T>,

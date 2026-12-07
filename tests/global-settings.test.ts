@@ -197,7 +197,7 @@ describe("global-settings write funnel is the only writer", () => {
 		const pi = readFileSync(join(ui, "eiscp-pi.js"), "utf8");
 		const handler = readFileSync(fileURLToPath(new URL("../src/actions/pi-wake.ts", import.meta.url)), "utf8");
 		// Hardcoded rather than imported: importing the handler would pull the SDK
-		// into the test process (see CLAUDE.md on log-file rotation).
+		// into the test process (see docs/agent/testing-without-hardware.md on log-file rotation).
 		assert.match(pi, /"setWakeOnPress"/, "the PI sends the wake-setting message");
 		assert.match(handler, /WAKE_SETTING_EVENT = "setWakeOnPress"/, "and the plugin listens for that name");
 	});

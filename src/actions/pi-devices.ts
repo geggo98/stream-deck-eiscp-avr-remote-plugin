@@ -14,7 +14,7 @@
  *
  * The datasource round-trip is used because sdpi-select only picks up
  * <option>s from DOM mutations AFTER the component upgraded (see the
- * sdpi-select notes in CLAUDE.md) — injecting a complete select with options
+ * sdpi-select notes in docs/agent/property-inspector.md) — injecting a complete select with options
  * via innerHTML leaves the dropdown empty, and the datasource sidesteps the
  * whole question (plus enables the `hot-reload` push used here).
  *

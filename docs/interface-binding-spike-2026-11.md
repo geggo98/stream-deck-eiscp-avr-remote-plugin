@@ -24,7 +24,7 @@ first as a labelled, unrepresentative measurement (section 3).
 
 The plugin talks to the receiver in three ways: TCP port 60128 (eISCP), UDP port 60128
 (ECN discovery, the broadcast query that finds receivers; see "Device discovery" in
-`CLAUDE.md`), and HTTP to the receiver's own web server (cover art). A user running
+`docs/agent/device-discovery.md`), and HTTP to the receiver's own web server (cover art). A user running
 OpenVPN reported that the VPN installs a route for the receiver's address that wins
 over the local LAN route, so every packet goes into the tunnel and the receiver is
 unreachable.
@@ -186,7 +186,7 @@ property checked, and it still gave the opposite answer for B.
 any extra route: ping lost 100 % of packets, connect failed with `EHOSTDOWN`, and the
 routing entry was flagged `REJECT` after a failed ARP lookup. A minute later it was
 reachable; the unit was in network standby (powered down but still answering on the
-network; see "Live test receiver" in `CLAUDE.md`). **A spike or test must confirm that the
+network; see "Live test receiver" in `docs/agent/live-pi-cdp-and-test-receiver.md`). **A spike or test must confirm that the
 baseline connects before it changes any route.**
 
 ### Follow-up 2026-12-06: TLS mode with a pushed route
@@ -313,7 +313,7 @@ timeout.
   `de.schwetschke.sd.eiscp-avr-remote.sdPlugin/manifest.json` names macOS and Windows. The
   plan is Linux through OpenDeck, an open-source application that runs Stream Deck plugins
   on Linux. Whether OpenDeck needs a Linux entry in that manifest was not investigated in
-  this run; `CLAUDE.md` ("Linux under OpenDeck") has the later answer.
+  this run; `docs/agent/network-interface-binding.md` ("Linux under OpenDeck") has the later answer.
 
 ---
 
@@ -526,7 +526,7 @@ Not measured:
 Measured since the first version of this list, on 2026-12-06: real OpenVPN with TLS and
 pushed routes on Linux (section 4a) and on macOS (TCP only, section 3), `redirect-gateway
 def1` on Linux (section 4a), a firewall kill switch on Linux (section 4a), and OpenDeck
-(see "Linux under OpenDeck" in `CLAUDE.md`).
+(see "Linux under OpenDeck" in `docs/agent/network-interface-binding.md`).
 
 ## 8. Reproduction
 
@@ -547,7 +547,7 @@ Stand-in routes:
 `utunN` is the device OpenVPN reports at start (`utun9` in the measured run). The key file
 is an OpenVPN static key; OpenVPN 2.6 creates one with `openvpn --genkey secret <keyfile>`.
 For ECN discovery, send both `!pECNQSTN` and `!1ECNQSTN`: the Pioneer receiver used here
-(see "Live test receiver" in `CLAUDE.md`) answers only the first.
+(see "Live test receiver" in `docs/agent/live-pi-cdp-and-test-receiver.md`) answers only the first.
 
 Mechanism C on macOS (error handling omitted):
 

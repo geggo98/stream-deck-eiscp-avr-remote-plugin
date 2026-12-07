@@ -110,7 +110,7 @@ step is what this repo prepares.
 
 > Capturing screenshots: install the packed plugin locally, then drive the live
 > Property Inspector via Chrome DevTools Protocol on `127.0.0.1:23654` (see
-> `CLAUDE.md`); screenshot the deck canvas from the Stream Deck app window directly.
+> `docs/agent/live-pi-cdp-and-test-receiver.md`); screenshot the deck canvas from the Stream Deck app window directly.
 
 ### In Maker Console
 

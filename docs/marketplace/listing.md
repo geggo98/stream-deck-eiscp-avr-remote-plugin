@@ -68,7 +68,7 @@ The plugin is already installed (dev-linked) and the Stream Deck app is running.
 1. **Property Inspector:** in the Stream Deck app, drag an eISCP action (e.g. *Volume*
    or *eISCP Button*) onto a key and select it. That opens the "eISCP Settings"
    Property Inspector webview, exposed over Chrome DevTools Protocol at
-   `127.0.0.1:23654` (see `CLAUDE.md`). Screenshot it via the `web-browser` skill
+   `127.0.0.1:23654` (see `docs/agent/live-pi-cdp-and-test-receiver.md`). Screenshot it via the `web-browser` skill
    (`connect 23654`) — no OS screen-recording permission needed.
 2. **Deck layout:** arrange a representative profile (Power, Volume dial, Mute, Input,
    Listening Mode…) and screenshot the Stream Deck app window (macOS `⇧⌘4` then space,
