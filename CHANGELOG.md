@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.2](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/compare/v1.5.1...v1.5.2) (2026-12-07)
+
+
+### Build System
+
+* bump the npm-dependencies group across 1 directory with 9 updates ([3b0b870](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/3b0b870fde949e25b5a9152c961a7c4039af28cd))
+* bump the npm-dependencies group across 1 directory with 9 updates ([af09e3d](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/af09e3d68fb1d65303994faac3e78d72066860e2))
+
+
+### Continuous Integration
+
+* bump the github-actions group across 1 directory with 4 updates ([2de35ab](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/2de35ab30ad568a4d2e3d1d0817e6dd33c4e6d5d))
+
 ## [1.5.1](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/compare/v1.5.0...v1.5.1) (2026-12-07)
 
 
