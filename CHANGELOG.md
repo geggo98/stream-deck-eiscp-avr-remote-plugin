@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.6.0](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/compare/v1.5.2...v1.6.0) (2026-12-07)
+
+
+### Features
+
+* switch 4K upscaling from the deck, and add a Super Resolution dial ([4d82852](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/4d82852add12d41073ce4b474a9b039ddda1558a))
+
+
+### Build System
+
+* **deps:** normalize package-lock.json peer metadata [skip ci] ([0cb4035](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/commit/0cb403569a2d5fb59cdb54866e6b2302fd7c2de8))
+
 ## [1.5.2](https://github.com/geggo98/stream-deck-eiscp-avr-remote-plugin/compare/v1.5.1...v1.5.2) (2026-12-07)
 
 
