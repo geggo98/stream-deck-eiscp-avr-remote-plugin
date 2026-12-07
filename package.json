@@ -1,6 +1,6 @@
 {
   "name": "eiscp-avr-remote",
-  "version": "1.4.0",
+  "version": "1.5.2",
   "description": "Stream Deck plugin to remote-control AV receivers over eISCP (Integra Serial Control Protocol over Ethernet). Compatible with many Pioneer, Onkyo and Integra network receivers. Independent project, not affiliated with or endorsed by these manufacturers.",
   "author": "Stefan Schwetschke <stefan@schwetschke.de>",
   "license": "MIT",
@@ -14,9 +14,9 @@
   "scripts": {
     "sync:version": "tsx scripts/sync-manifest-version.ts",
     "verify:manifest": "tsx scripts/verify-release-manifest.ts",
-    "build": "tsx scripts/sync-manifest-version.ts && rollup -c",
+    "build": "tsx scripts/sync-manifest-version.ts && rollup -c && tsx scripts/copy-koffi.ts",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
-    "watch": "tsx scripts/sync-manifest-version.ts --debug && rollup -c -w --watch.onEnd=\"streamdeck restart de.schwetschke.sd.eiscp-avr-remote\"",
+    "watch": "tsx scripts/sync-manifest-version.ts --debug && tsx scripts/copy-koffi.ts && rollup -c -w --watch.onEnd=\"streamdeck restart de.schwetschke.sd.eiscp-avr-remote\"",
     "validate": "streamdeck validate de.schwetschke.sd.eiscp-avr-remote.sdPlugin --no-update-check",
     "pack": "npm run verify:manifest && streamdeck pack de.schwetschke.sd.eiscp-avr-remote.sdPlugin --output . --force --no-update-check",
     "scan": "osv-scanner scan source --lockfile=package-lock.json --licenses",
@@ -49,20 +49,21 @@
     "@elgato/cli": "^1.7.4",
     "@rollup/plugin-commonjs": "^29.0.3",
     "@rollup/plugin-node-resolve": "^16.0.3",
-    "@rollup/plugin-terser": "^1.0.0",
-    "@rollup/plugin-typescript": "^12.1.0",
-    "@tsconfig/node24": "^24.0.4",
-    "@types/node": "^24.13.3",
-    "lucide-static": "^1.27.0",
-    "rollup": "^4.62.2",
-    "tslib": "^2.6.2",
+    "@rollup/plugin-terser": "^1.0.2",
+    "@rollup/plugin-typescript": "^12.3.1",
+    "@tsconfig/node24": "^24.0.6",
+    "@types/node": "^24.19.2",
+    "koffi": "3.3.8",
+    "lucide-static": "^1.78.0",
+    "rollup": "^4.68.8",
+    "tslib": "^2.9.1",
     "typescript": "^6.0.3",
-    "yaml": "^2.8.2"
+    "yaml": "^2.9.1"
   },
   "dependencies": {
-    "@elgato/streamdeck": "^2.1.0"
+    "@elgato/streamdeck": "^3.0.7"
   },
   "overrides": {
-    "brace-expansion": "^5.0.8"
+    "brace-expansion": "^5.0.12"
   }
 }

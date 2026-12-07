@@ -1,0 +1,3 @@
+# Accepted advisories for osv-scanner (the pre-push hook, `npm run scan` and the CI gate `npm run scan:vulns`).
+# Every entry needs a reason and an expiry date, so it comes back for review.
+

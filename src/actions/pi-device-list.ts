@@ -7,6 +7,7 @@
  * here (see tests/pi-device-list.test.ts).
  */
 import { isIP } from "node:net";
+import { BindingUnavailableError } from "../adapter/net/index.ts";
 
 /** A receiver as offered in the Device IP dropdown. */
 export interface Device {
@@ -53,7 +54,7 @@ export const CACHE_TTL_MS = 8000;
  */
 export function buildItems(
 	devices: Device[],
-	opts: { discoveryFailed?: boolean; pinned?: Device[] } = {},
+	opts: { discoveryFailed?: boolean; bindingFailure?: boolean; pinned?: Device[] } = {},
 ): DeviceListItem[] {
 	const seen = new Set<string>();
 	const children: DeviceListEntry[] = [];
@@ -79,7 +80,9 @@ export function buildItems(
 	}
 	// Name the failure instead of pretending the fallback was configured on
 	// purpose — a blocked broadcast otherwise looks like "no devices in LAN".
-	const groupLabel = opts.discoveryFailed
+	const groupLabel = opts.bindingFailure
+		? "Discovery not possible — the selected network interface is not available (see Advanced)"
+		: opts.discoveryFailed
 		? "Discovery failed — check Local Network permission"
 		: discoveredCount > 0
 			? "Discovered"
@@ -155,6 +158,8 @@ export interface ResolvedDeviceList {
 	blockedErrors?: DiscoveryError[];
 	/** The thrown error when discovery itself failed. */
 	error?: unknown;
+	/** The failure is the user's own interface binding, not a blocked network. */
+	bindingFailure?: boolean;
 }
 
 /**
@@ -188,6 +193,7 @@ export async function resolveDeviceList(args: ResolveDeviceListArgs): Promise<Re
 			cache,
 			failed: true,
 			error: err,
+			bindingFailure: err instanceof BindingUnavailableError,
 		};
 	}
 }

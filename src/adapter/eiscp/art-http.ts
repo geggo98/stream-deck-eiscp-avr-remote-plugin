@@ -29,8 +29,11 @@
  */
 
 import { createHash } from "node:crypto";
+import http from "node:http";
+import type net from "node:net";
 
 import { scopedLogger } from "../logging.ts";
+import { makeBoundSocket, type MakeBoundSocketOptions } from "../net/index.ts";
 import { MAX_ART_BYTES, type ArtImage, stripJpegMetadata } from "./jacket-art.ts";
 
 const logger = scopedLogger("ArtHttp");
@@ -67,6 +70,26 @@ export function artPathFrom(announced: string | undefined): string {
 }
 
 /**
+ * Where body chunks come from. The fetch path and the interface-bound
+ * `node:http` path both reduce to this, so the size cap below exists exactly once.
+ */
+interface ChunkSource {
+	read(): Promise<{ done: boolean; value?: Uint8Array }>;
+	/** Stop the transfer; the peer may still be sending. */
+	cancel(): Promise<void>;
+	release?(): void;
+}
+
+/** What the two transports have in common once the headers are in. */
+interface ArtResponse {
+	ok: boolean;
+	status: number;
+	/** The declared `Content-Length`, if any (this firmware sends none). */
+	contentLength: string | null;
+	body: ChunkSource;
+}
+
+/**
  * Read a response body, giving up the moment it exceeds the cap.
  *
  * `response.arrayBuffer()` cannot be used here: it buffers the **whole** body before
@@ -80,39 +103,124 @@ export function artPathFrom(announced: string | undefined): string {
  * Chunks are collected and joined once at the end rather than concatenated per read —
  * the per-chunk concat is the quadratic pattern already removed from `ReceiveBuffer`.
  */
-async function readBounded(response: Response, maxBytes: number, host: string): Promise<Buffer | undefined> {
-	const reader = response.body?.getReader();
-	if (!reader) {
-		// No streaming body (a stubbed response in tests, or a runtime without it).
-		// Falling back means trusting the peer, so the cap is applied immediately after
-		// and this path stays the exception rather than the rule.
-		const buffered = Buffer.from(await response.arrayBuffer());
-		if (buffered.length > maxBytes) {
-			logger.warn(`${host}: cover of ${buffered.length} bytes exceeds the ${maxBytes}-byte limit`);
-			return undefined;
-		}
-		return buffered;
-	}
-
+async function readBounded(source: ChunkSource, maxBytes: number, host: string): Promise<Buffer | undefined> {
 	const chunks: Uint8Array[] = [];
 	let total = 0;
 	try {
 		for (;;) {
-			const { done, value } = await reader.read();
+			const { done, value } = await source.read();
 			if (done) break;
 			if (!value) continue;
 			total += value.byteLength;
 			if (total > maxBytes) {
 				logger.warn(`${host}: cover stream passed the ${maxBytes}-byte limit; aborting`);
-				await reader.cancel().catch(() => {});
+				await source.cancel().catch(() => {});
 				return undefined;
 			}
 			chunks.push(value);
 		}
 	} finally {
-		reader.releaseLock?.();
+		source.release?.();
 	}
 	return Buffer.concat(chunks, total);
+}
+
+/** The global-`fetch` transport: the system-routing path. */
+function fromFetch(response: Response): ArtResponse {
+	const reader = response.body?.getReader();
+	let body: ChunkSource;
+	if (reader) {
+		body = {
+			read: () => reader.read(),
+			cancel: () => reader.cancel(),
+			release: () => reader.releaseLock?.(),
+		};
+	} else {
+		// No streaming body (a stubbed response in tests, or a runtime without it).
+		// Falling back means trusting the peer, so the cap is applied right after the
+		// read and this path stays the exception rather than the rule.
+		let sent = false;
+		body = {
+			read: async () => {
+				if (sent) return { done: true };
+				sent = true;
+				return { done: false, value: new Uint8Array(await response.arrayBuffer()) };
+			},
+			cancel: async () => {},
+		};
+	}
+	return { ok: response.ok, status: response.status, contentLength: response.headers.get("content-length"), body };
+}
+
+/**
+ * The interface-bound transport. `fetch` cannot take a local address or a
+ * pre-made socket, so with a binding active the request goes through
+ * `node:http` over the bound socket. Same URL rule as the fetch path: the host is
+ * the connected receiver and only the path comes from the announcement.
+ */
+function requestBound(
+	url: string,
+	bound: { localAddress?: string; socket?: net.Socket },
+	signal: AbortSignal,
+): Promise<ArtResponse> {
+	return new Promise((resolve, reject) => {
+		// `url` was built from the connected receiver's host (which may carry a port, as the
+		// test double does), so it is parsed rather than split by hand.
+		const target = new URL(url);
+		// No pooling: the next request must be bound afresh. `agent: false` would do for the
+		// address mechanism, but Node ignores the `createConnection` *option* with it (measured on
+		// Node 24: 0 calls), so the pinned socket would silently never be used. A single-use
+		// agent whose `createConnection` hands out the pinned socket is honoured.
+		const agent = new http.Agent({ keepAlive: false });
+		if (bound.socket) {
+			agent.createConnection = () => {
+				const socket = bound.socket!;
+				socket.connect({ host: target.hostname, port: Number(target.port) || 80 });
+				return socket;
+			};
+		}
+		const req = http.request({
+			host: target.hostname,
+			port: Number(target.port) || 80,
+			path: `${target.pathname}${target.search}`,
+			method: "GET",
+			headers: { "Cache-Control": "no-store" },
+			signal,
+			agent,
+			...(bound.socket ? {} : { localAddress: bound.localAddress }),
+		});
+		req.once("error", reject);
+		req.once("response", (res) => {
+			const it = res[Symbol.asyncIterator]();
+			// A late socket error after we stopped listening must not become an uncaught exception.
+			res.on("error", () => {});
+			const status = res.statusCode ?? 0;
+			resolve({
+				ok: status >= 200 && status < 300,
+				status,
+				contentLength: typeof res.headers["content-length"] === "string" ? res.headers["content-length"] : null,
+				body: {
+					read: async () => {
+						const next = await it.next();
+						return next.done ? { done: true } : { done: false, value: next.value as Uint8Array };
+					},
+					cancel: async () => {
+						res.destroy();
+					},
+				},
+			});
+		});
+		req.end();
+	});
+}
+
+/** Close a response nobody will read; otherwise its socket stays open until the peer lets go. */
+async function discardBody(response: ArtResponse): Promise<void> {
+	try {
+		await response.body.cancel();
+	} catch {
+		/* best effort */
+	}
 }
 
 export interface FetchArtOptions {
@@ -120,6 +228,8 @@ export interface FetchArtOptions {
 	fetchImpl?: typeof fetch;
 	timeoutMs?: number;
 	maxBytes?: number;
+	/** Test seam for the opt-in interface binding (interface table, platform). */
+	binding?: MakeBoundSocketOptions;
 }
 
 /**
@@ -160,18 +270,29 @@ export async function fetchCoverOverHttp(
 	try {
 		// `no-store`: the endpoint updates the moment the track does, and a cached
 		// response is exactly the "static image" other integrations report.
-		const response = await doFetch(url, { signal: controller.signal, cache: "no-store" });
+		const bound = makeBoundSocket(host, options.binding);
+		if (bound.kind === "failed") {
+			// Never fall back: the user excluded the system route. A missing cover is cosmetic.
+			logger.debug(`${host}: cover request not made: ${bound.error.message}`);
+			return undefined;
+		}
+		const response =
+			bound.kind === "bound"
+				? await requestBound(url, bound, controller.signal)
+				: fromFetch(await doFetch(url, { signal: controller.signal, cache: "no-store" }));
 		if (!response.ok) {
 			logger.debug(`${host}: cover request returned ${response.status}`);
+			await discardBody(response);
 			return undefined;
 		}
 		// Check the declared length before reading, so an absurd one costs nothing.
-		const declared = Number(response.headers.get("content-length"));
+		const declared = Number(response.contentLength);
 		if (Number.isFinite(declared) && declared > maxBytes) {
 			logger.warn(`${host}: cover of ${declared} bytes exceeds the ${maxBytes}-byte limit`);
+			await discardBody(response);
 			return undefined;
 		}
-		const bytes = await readBounded(response, maxBytes, host);
+		const bytes = await readBounded(response.body, maxBytes, host);
 		if (!bytes) return undefined;
 		const type = verify(bytes);
 		if (!type) {

@@ -36,7 +36,7 @@ import {
 } from "../eiscp-action-base.ts";
 import { keyImagePath, SPEC_BY_ID, uuidFor, type DedicatedIdOfKind, type ToggleSpec } from "./catalog.ts";
 import { nameFor, type TrackedCommand } from "./name-store.ts";
-import { handleDiscoverMessage } from "./discovery.ts";
+import { handleDiscoverMessage } from "./discover-message.ts";
 import { handleOptionNamesMessage } from "./pi-names.ts";
 import { NowPlayingKeyAction } from "./now-playing-key.ts";
 

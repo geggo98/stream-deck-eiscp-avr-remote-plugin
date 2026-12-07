@@ -19,14 +19,25 @@
 import { streamDeck, type SendToPluginEvent } from "@elgato/streamdeck";
 import type { JsonValue } from "@elgato/utils";
 
+import { networkInterfaces, platform } from "node:os";
+import { getBindStatus } from "../adapter/net/status.ts";
 import {
 	coverOverHttpEnabled,
 	type EiscpActionSettings,
 	fireAndLog,
+	getRememberedActionSettings,
+	resolveDeviceIp,
 	setCoverOverHttp,
 	setWakeOnPress,
 	wakeOnPressEnabled,
 } from "./eiscp-base.ts";
+
+import {
+	handleNetworkBindingPayload,
+	networkBindingSettings,
+	reenableNativeBinding,
+	setNetworkBinding,
+} from "./network-binding.ts";
 
 const logger = streamDeck.logger.createScope("PiToggles");
 
@@ -75,4 +86,41 @@ export async function handleWakeSettingMessage<T extends EiscpActionSettings>(
 		);
 	}
 	return true;
+}
+
+/**
+ * The network-binding messages (`getNetworkBinding`, `setNetworkBinding`,
+ * `reenableNativeBinding`). The logic is in `network-binding.ts`; this is the SDK
+ * glue. The receiver is resolved from what the action last recorded, never via
+ * `getSettings()` (a round trip that would re-bind the action when a PI opens).
+ */
+export async function handleNetworkBindingMessage<T extends EiscpActionSettings>(
+	ev: SendToPluginEvent<JsonValue, T>,
+): Promise<boolean> {
+	try {
+		const reply = await handleNetworkBindingPayload(ev.payload, {
+			read: () => networkBindingSettings(),
+			write: setNetworkBinding,
+			reenable: reenableNativeBinding,
+			interfaces: () => networkInterfaces(),
+			status: getBindStatus,
+			platform,
+			host: () => {
+				const settings = getRememberedActionSettings(ev.action.id);
+				return settings ? resolveDeviceIp(settings) : undefined;
+			},
+		});
+		if (!reply) return false;
+		fireAndLog(
+			streamDeck.ui.sendToPropertyInspector(reply as unknown as JsonValue),
+			logger,
+			"sendToPropertyInspector",
+		);
+		return true;
+	} catch (err) {
+		// The handler is written not to throw; this keeps a surprise from escaping
+		// into the shared onSendToPlugin.
+		logger.error(`network binding message failed: ${err}`);
+		return true;
+	}
 }

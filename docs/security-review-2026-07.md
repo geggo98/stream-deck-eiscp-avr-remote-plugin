@@ -150,6 +150,9 @@ who types a wrong IP gets a non-working button, and that is fine.
 - **`style-src 'unsafe-inline'` in the PI CSP.** Lit falls back to injecting a
   `<style>` element when constructable stylesheets are unavailable. The value of
   the CSP here is `script-src 'self'`, which is what blocks a remote bundle.
+  *Changed on 2026-12-06:* `script-src` is now `'self' 'unsafe-inline'`, because
+  OpenDeck injects an inline shim into every PI page. Remote scripts stay blocked;
+  inline script no longer is. `SECURITY.md` has the reasoning.
 
 ---
 
@@ -240,6 +243,9 @@ generating it again.
   local scripts run under `script-src 'self'`, inline script is refused. The
   rendered DOM contains the `deviceIp` select that only the externalised init
   script injects, so the CSP, the vendored bundle and the init scripts all work.
+  *Changed on 2026-12-06:* inline script is no longer refused, since the policy now
+  allows `'unsafe-inline'` for OpenDeck's inline shim (see `SECURITY.md`). The
+  externalised init scripts stay.
 - **H4 measured against the real receiver before enforcing.** The VSX-S520D at
   `10.2.0.32` answers ECN from source port 60128, so requiring that port is safe;
   live discovery still finds it. The same capture is why sanitisation strips

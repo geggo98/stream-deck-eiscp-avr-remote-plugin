@@ -123,6 +123,9 @@ The scan covers `package-lock.json` (the npm tree). It does **not** cover
 file only locks dev-time manifest-generation tooling (`ajv`, `@std/*`) and is not
 shipped in the packed plugin.
 
+Advisories that the scan deliberately ignores are listed in `osv-scanner.toml`; see
+"Accepted advisories" below.
+
 ## Vendored Property Inspector dependency
 
 The Property Inspectors used to load `sdpi-components.js` from
@@ -158,20 +161,38 @@ deliberate trade-off):
 3. Replace the file, update the version/size/SHA-256 above.
 4. Open one PI of every kind and confirm the **Device IP dropdown and the
    dynamic parameter selects still populate** — that is the regression that the
-   `sdpi-select` upgrade-order behaviour documented in CLAUDE.md causes.
+   `sdpi-select` upgrade-order behaviour documented in docs/agent/property-inspector.md causes.
 
 Each PI also carries a Content Security Policy:
 
 ```
-default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
+default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
 img-src 'self' data:; font-src 'self'; connect-src ws://127.0.0.1:* ws://localhost:*
 ```
 
-`script-src 'self'` is what blocks a remote bundle from being loaded at all.
-Verified against a `file://` origin (PIs are loaded as `file://` documents):
-local scripts run, inline scripts are refused. Because inline script is refused,
-each PI's init block lives in `ui/init/<pi-name>.js` rather than inline — keep it
-that way. `style-src` needs `'unsafe-inline'` because Lit falls back to injecting
+`script-src` names no host and no scheme, so a remote bundle still cannot be loaded at
+all. It no longer refuses inline script, though. Until 2026-12-06 it was
+`script-src 'self'`, and a check against a `file://` origin (PIs are loaded as `file://`
+documents) showed local scripts running and inline scripts refused.
+
+**Why `'unsafe-inline'`.** OpenDeck, the open-source host that runs the plugin on Linux,
+appends an inline `<script>` shim to every PI page it serves; the shim is what connects
+the PI to OpenDeck. Measured on 2026-12-06 with OpenDeck 2.14.3: under `script-src 'self'`
+the PI never opened its WebSocket, and with `'unsafe-inline'` added it registered at once.
+A hash or nonce would allow only that shim. But the shim's text is OpenDeck's and can
+change with any release, so the user decided on 2026-12-06 to allow inline script on all
+PI pages.
+
+**What that costs.** The CSP no longer stops script that an attacker manages to inject
+into a PI page. The remaining defence is how the PIs render: every string that came off
+the network goes into the DOM through text APIs (`textContent`, `createElement`), and
+`innerHTML` builds only static markup from the page's own code (see "Property Inspector
+(PI) notes" in `docs/agent/property-inspector.md`). Keep it that way: with this policy, one `innerHTML` that
+carries receiver text can run script in the PI.
+
+Each PI's init block still lives in `ui/init/<pi-name>.js` rather than inline. There is
+no reason to undo that, and it keeps the pages working if the strict policy is ever
+restored. `style-src` needs `'unsafe-inline'` because Lit falls back to injecting
 a `<style>` element when constructable stylesheets are unavailable, and
 `connect-src` must permit the loopback WebSocket the PI uses to talk to Stream
 Deck.
@@ -232,7 +253,7 @@ Post-remediation: `npm run scan:vulns` reports no issues.
 
 ## Pinned dependency overrides
 
-### `brace-expansion` → `^5.0.8`
+### `brace-expansion` → `^5.0.12`
 
 Pulled in transitively by `minimatch` (dev-only), which requires `^2.0.1`.
 
@@ -242,11 +263,40 @@ Pulled in transitively by `minimatch` (dev-only), which requires `^2.0.1`.
   — fixed only in 5.0.8, i.e. past `minimatch`'s range, so an override is the only
   way to clear it without waiting for `minimatch` to move.
 
+The override was `^5.0.8` until 2026-12-06. On that day osv-scanner reported three
+newer advisories against the resolved 5.0.9:
+[GHSA-6j4f-fj2g-mc7p](https://github.com/advisories/GHSA-6j4f-fj2g-mc7p) (fixed in
+5.0.10), [GHSA-q2hr-2g5m-vwhr](https://github.com/advisories/GHSA-q2hr-2g5m-vwhr)
+(fixed in 5.0.12) and
+[GHSA-qhr7-859c-m2p7](https://github.com/advisories/GHSA-qhr7-859c-m2p7) (fixed in
+5.0.11). The override therefore moved to `^5.0.12`; `package-lock.json` now resolves
+5.1.2.
+
 `brace-expansion` is a small, stable glob-brace utility and the consumer is
-dev-only tooling. Verified after the override: `npm run typecheck`, `npm test`,
+dev-only tooling. Verified after the original `^5.0.8` override: `npm run typecheck`, `npm test`,
 `npm run build`, `npm run validate` and `npm run pack` all pass, and
 `npm run scan:vulns` reports no issues. Drop the override once `minimatch` widens
 its range.
 
 Add further entries the same way: the advisory ID, why the parent's range does not
 cover it, and what was verified.
+
+## Accepted advisories
+
+An advisory that cannot be fixed now and does not reach the plugin is accepted in
+`osv-scanner.toml` at the repository root, so `npm run scan:vulns` stays a usable gate.
+Each entry there carries the advisory ID, a reason and an expiry date (`ignoreUntil`).
+After that date osv-scanner reports the advisory again, and someone has to check the
+reason anew.
+
+Currently no advisory is accepted; `osv-scanner.toml` holds no entries.
+
+The last one, GHSA-mrhx-c7xc-m3w5 (`zod` 3.25.76, memory exhaustion in an unbounded array
+schema), was accepted from 2026-12-06 because it came in through `@elgato/utils` of
+`@elgato/streamdeck` 2.1.0 and the plugin never validated data with zod. The upgrade to
+`@elgato/streamdeck` 3.0.7 on 2026-12-07 brought zod 4 and removed it: `npm audit` and
+`npm run scan:vulns` report no issues, and the bundle contains no zod code.
+
+**To accept another advisory**, add an `[[IgnoredVulns]]` entry with `id`, `reason` and
+`ignoreUntil` to `osv-scanner.toml`. Then add a subsection here with the same ID and
+expiry, the reason, what was checked and when, and when the reason stops holding.

@@ -33,6 +33,8 @@
 import net from "node:net";
 import { networkInterfaces } from "node:os";
 import { EISCP_PORT } from "./discover.ts";
+import { makeBoundSocket, type MakeBoundSocketOptions } from "../net/index.ts";
+import { ipToInt } from "../net/ip.ts";
 
 /**
  * Private IP range definitions
@@ -120,27 +122,8 @@ export interface ScanResult {
 	duration: number;
 }
 
-/**
- * Convert IP address to integer
- */
-export function ipToInt(ip: string): number {
-	const parts = ip.split(".").map(Number);
-	if (parts.length !== 4) {
-		throw new Error(`Invalid IP address: ${ip}`);
-	}
-	for (const part of parts) {
-		if (Number.isNaN(part) || part < 0 || part > 255) {
-			throw new Error(`Invalid IP address: ${ip}`);
-		}
-	}
-	return (
-		((parts[0]! << 24) |
-		(parts[1]! << 16) |
-		(parts[2]! << 8) |
-		parts[3]!) >>>
-		0
-	);
-}
+/** Convert IP address to integer (moved to the net module; re-exported for existing importers). */
+export { ipToInt };
 
 /**
  * Convert integer to IP address
@@ -311,9 +294,18 @@ export async function checkPort(
 	host: string,
 	port: number,
 	timeout: number,
+	binding?: MakeBoundSocketOptions,
 ): Promise<boolean> {
 	return new Promise((resolve) => {
-		const socket = new net.Socket();
+		// Opt-in interface binding; "system" and "fallback" keep the plain path.
+		const bound = makeBoundSocket(host, binding);
+		if (bound.kind === "failed") {
+			// A port probe has no error channel: "not open" is the honest answer, and
+			// it must not fall back to a route the user excluded.
+			resolve(false);
+			return;
+		}
+		const socket = bound.kind === "bound" && bound.socket ? bound.socket : new net.Socket();
 
 		const timer = setTimeout(() => {
 			socket.destroy();
@@ -337,7 +329,8 @@ export async function checkPort(
 				resolve(false);
 			});
 
-		socket.connect(port, host);
+		if (bound.kind === "bound" && bound.localAddress) socket.connect({ port, host, localAddress: bound.localAddress });
+		else socket.connect(port, host);
 	});
 }
 

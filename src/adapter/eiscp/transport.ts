@@ -12,6 +12,7 @@
  */
 
 import { connect, Socket, type TcpNetConnectOpts } from "node:net";
+import { makeBoundSocket, type MakeBoundSocketOptions } from "../net/index.ts";
 import { EventEmitter } from "node:events";
 import { scopedLogger } from "../logging.ts";
 import type { EiscpPacket } from "./protocol.ts";
@@ -61,6 +62,8 @@ export interface EiscpTransportOptions {
 	connectTimeout?: number;
 	keepAlive?: boolean;
 	keepAliveInitialDelay?: number;
+	/** Test seam: how the opt-in interface binding sees the machine (interface table, platform). */
+	binding?: MakeBoundSocketOptions;
 }
 
 /**
@@ -94,14 +97,16 @@ export class EiscpTransport extends EventEmitter<EiscpTransportEvents> {
 	private state: ConnectionState = ConnectionState.DISCONNECTED;
 	private connectPromise: Promise<void> | null = null;
 	private abortConnect: ((err: Error) => void) | null = null;
-	private options: Required<Omit<EiscpTransportOptions, "keepAliveInitialDelay">> & {
+	private options: Required<Omit<EiscpTransportOptions, "keepAliveInitialDelay" | "binding">> & {
 		keepAliveInitialDelay?: number;
 	};
+	private bindingOptions: MakeBoundSocketOptions | undefined;
 	private receiveBuffer = new ReceiveBuffer(MAX_RECEIVE_BUFFER_BYTES);
 	private consecutiveBadFrames = 0;
 
 	constructor(options: EiscpTransportOptions) {
 		super();
+		this.bindingOptions = options.binding;
 		this.options = {
 			host: options.host,
 			port: options.port ?? 60128,
@@ -149,7 +154,18 @@ export class EiscpTransport extends EventEmitter<EiscpTransportEvents> {
 
 			// A previous socket may linger after a remote close; replace it cleanly.
 			this.socket?.destroy();
-			this.socket = new Socket();
+			// Opt-in interface binding. "system" (the default) costs one mode check and
+			// leaves the path exactly as it was; "fallback" is reported as "system".
+			const bound = makeBoundSocket(this.options.host, this.bindingOptions);
+			if (bound.kind === "bound") {
+				if (bound.socket) this.socket = bound.socket;
+				else {
+					this.socket = new Socket();
+					if (bound.localAddress) connectOpts.localAddress = bound.localAddress;
+				}
+			} else {
+				this.socket = new Socket();
+			}
 
 			// Socket.prototype.connect IGNORES a `timeout` option (only
 			// net.connect() honours it), so the timeout must be armed
@@ -211,6 +227,13 @@ export class EiscpTransport extends EventEmitter<EiscpTransportEvents> {
 			this.socket.once("error", onError);
 			this.socket.once("timeout", onTimeout);
 
+			if (bound.kind === "failed") {
+				// Through the socket's own error event, so state, "error" and the
+				// rejection follow the same path as any connect failure. Never fall
+				// back to system routing here: the user asked for this interface.
+				this.socket.destroy(bound.error);
+				return;
+			}
 			this.socket.connect(connectOpts);
 		});
 		return this.connectPromise;

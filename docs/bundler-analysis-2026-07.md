@@ -119,7 +119,7 @@ a claim about someone else's file layout, and it rots silently.
 
 `esbuild` alone additionally needs a `createRequire` banner, without which the bundle
 dies on its first import with `Error: Dynamic require of "events" is not supported` —
-i.e. the "plugin is dead and its log is empty" failure CLAUDE.md warns about.
+i.e. the "plugin is dead and its log is empty" failure CLAUDE.md and `docs/agent/important-notes.md` warn about.
 
 ### Two footguns found along the way
 

@@ -27,10 +27,15 @@
  *   --port <port>      Receiver port (default: 60128)
  *   --json             Output JSON format
  *   --raw              Show raw packet data
+ *   --interface <name>           Leave through this network interface only (pinned), for a
+ *                                VPN route that covers the receiver; fails if it is not connected
+ *   --interface-priority <a,b>   Prefer these interfaces in order; fails if none is connected
+ *                                (EISCP_INTERFACE / EISCP_INTERFACE_PRIORITY do the same)
  */
 
 import { createClient, type DecodedMessage } from "../src/adapter/eiscp/index.js";
 import { InputSource, ListeningMode } from "../src/adapter/eiscp/enums.js";
+import { applyInterfaceArgs } from "./lib/interface-args.ts";
 
 // Default configuration
 const DEFAULT_HOST = "10.2.0.32";
@@ -46,7 +51,13 @@ interface Options {
 }
 
 // Parsed command line arguments
-let args = process.argv.slice(2);
+let args: string[];
+try {
+	args = applyInterfaceArgs(process.argv.slice(2));
+} catch (err) {
+	console.error(`Error: ${(err as Error).message}`);
+	process.exit(1);
+}
 let options: Options = {
 	host: DEFAULT_HOST,
 	port: DEFAULT_PORT,
@@ -193,6 +204,8 @@ Options:
   --port <port>          Receiver port (default: ${DEFAULT_PORT})
   --json                 Output JSON format
   --raw                  Show raw packet data
+  --interface <name>     Send through this network interface only (VPN workaround)
+  --interface-priority <a,b,c>  Prefer these interfaces in order
 
 Examples:
   tsx scripts/eiscp-cli.ts state

@@ -38,6 +38,13 @@ firmware — not every command is supported on every unit.
 If your receiver is discovered on the network and responds to a power or volume
 command, the rest of the plugin will most likely work.
 
+**VPN (virtual private network) users:** a VPN can route the receiver's address
+into its tunnel. In that case the **Advanced** section of every Property Inspector can bind the plugin's connections to
+a chosen network interface. macOS and Windows set the source address; Linux binds the
+socket to the interface with a native call (`SO_BINDTODEVICE`). See
+[docs/interface-binding-spike-2026-11.md](docs/interface-binding-spike-2026-11.md)
+for the measurements and the Linux preconditions.
+
 ## Actions
 
 - **Generic eISCP actions** — *Button* (send any command), *Toggle* (on/off
@@ -102,6 +109,13 @@ matches your setup:
    unlike the Elgato app), so install **Node.js 24** first. Verified working on
    OpenDeck 2.12.1 (Linux); see
    [docs/PUBLISHING.md](docs/PUBLISHING.md#3-opendeck) for details.
+
+   Also verified on 2026-12-06 with OpenDeck 2.14.3 on NixOS (Linux, arm64). The
+   plugin loads unmodified under the system Node.js; OpenDeck requires version 20 or
+   newer on `PATH`. The Property Inspector works, because its Content Security Policy
+   allows the inline script that OpenDeck adds to every settings page. Limits: that
+   test ran without a physical deck and without a receiver. The **Command** dropdown in
+   OpenDeck's Property Inspector stayed empty, and the cause is not known yet.
 
 ## Development
 

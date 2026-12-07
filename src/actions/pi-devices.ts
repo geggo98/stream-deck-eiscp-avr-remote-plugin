@@ -14,7 +14,7 @@
  *
  * The datasource round-trip is used because sdpi-select only picks up
  * <option>s from DOM mutations AFTER the component upgraded (see the
- * sdpi-select notes in CLAUDE.md) — injecting a complete select with options
+ * sdpi-select notes in docs/agent/property-inspector.md) — injecting a complete select with options
  * via innerHTML leaves the dropdown empty, and the datasource sidesteps the
  * whole question (plus enables the `hot-reload` push used here).
  *
@@ -192,7 +192,7 @@ export async function handleDeviceListMessage<T extends EiscpActionSettings>(
 
 		const result = await inFlight;
 		cache = result.cache;
-		items = buildItems(result.devices, { discoveryFailed: result.failed, pinned });
+		items = buildItems(result.devices, { discoveryFailed: result.failed, bindingFailure: result.bindingFailure, pinned });
 		if (result.blockedErrors) {
 			logger.warn(
 				`getDevices discovery blocked: ${result.blockedErrors.map((e) => `${e.interfaceAddress}: ${e.message}`).join("; ")}`,

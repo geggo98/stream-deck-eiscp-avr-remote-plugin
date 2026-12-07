@@ -45,7 +45,7 @@ import {
 	type OverlayFaceOptions,
 } from "./track-overlay.ts";
 import { handleDeviceListMessage, rememberDevice } from "./pi-devices.ts";
-import { handleWakeSettingMessage } from "./pi-wake.ts";
+import { handleNetworkBindingMessage, handleWakeSettingMessage } from "./pi-wake.ts";
 import { encoderLayoutFor } from "./dedicated/catalog.ts";
 import {
 	actionIdFromManifestId,
@@ -510,6 +510,7 @@ abstract class EiscpActionBase<TSettings extends EiscpActionSettings> extends Si
 	 */
 	override async onSendToPlugin(ev: SendToPluginEvent<JsonValue, TSettings>): Promise<void> {
 		if (await handleWakeSettingMessage(ev)) return;
+		if (await handleNetworkBindingMessage(ev)) return;
 		await handleDeviceListMessage(ev);
 	}
 }
