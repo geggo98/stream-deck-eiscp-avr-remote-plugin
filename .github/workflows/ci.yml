@@ -29,7 +29,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - name: Set up Cachix (devenv binary cache)
-        uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
+        uses: cachix/cachix-action@db925c3132f7fabf33e4c53b1da69595cfb2405a # v17
         with:
           name: devenv
 
@@ -67,7 +67,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -92,7 +92,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - name: Set up Cachix (devenv binary cache)
-        uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
+        uses: cachix/cachix-action@db925c3132f7fabf33e4c53b1da69595cfb2405a # v17
         with:
           name: devenv
 
